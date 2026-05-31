@@ -1,0 +1,167 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "Represents an inspection project",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "division": { "type": "string" },
+        "version": { "type": "string" },
+        "status": { "type": "string", "enum": ["Pending", "Completed", "Rework", "Overdue"] },
+        "progress": { "type": "number" },
+        "deadline": { "type": "string" },
+        "assigneeIds": { "type": "array", "items": { "type": "string" } },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "division", "version", "status", "progress", "deadline", "assigneeIds", "createdBy", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "type": { "type": "string" },
+        "projectId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "message", "type", "read", "createdAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "System activity log",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "avatar": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "type": { "type": "string", "enum": ["Project", "Template", "Checklist", "Record", "Review"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "action", "targetId", "targetName", "type", "createdAt"]
+    },
+    "Template": {
+      "title": "Template",
+      "description": "A reusable checklist protocol",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string" },
+        "description": { "type": "string" },
+        "projectId": { "type": "string" },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Review", "Approved", "Rejected", "Rework", "Published"] },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Checklist": {
+      "title": "Checklist",
+      "description": "An active inspection instance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "templateId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "name": { "type": "string" },
+        "status": { "type": "string", "enum": ["Draft", "Submitted", "Review", "Approved", "Rejected", "Rework"] },
+        "assignedTo": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "templateId", "projectId", "name", "status", "assignedTo", "createdBy", "createdAt", "updatedAt"]
+    },
+    "ChecklistRecord": {
+      "title": "ChecklistRecord",
+      "description": "A completed and approved inspection record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "checklistId": { "type": "string" },
+        "templateId": { "type": "string" },
+        "projectId": { "type": "string" },
+        "projectName": { "type": "string" },
+        "templateName": { "type": "string" },
+        "completedBy": { "type": "string" },
+        "approvedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "checklistId", "templateId", "projectId", "projectName", "templateName", "completedBy", "approvedBy", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "System user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "avatar": { "type": "string" },
+        "status": { "type": "string", "enum": ["Active", "Offline", "Suspended"] },
+        "permissions": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "name", "email", "role", "avatar", "status", "permissions"]
+    },
+    "Role": {
+      "title": "Role",
+      "description": "Custom security role and permissions",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "permissions": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "name", "description", "permissions"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": "Project",
+      "description": "Collection of inspection projects"
+    },
+    "/notifications/{notificationId}": {
+      "schema": "Notification",
+      "description": "User notifications"
+    },
+    "/activities/{activityId}": {
+      "schema": "Activity",
+      "description": "System activity logs"
+    },
+    "/templates/{templateId}": {
+      "schema": "Template",
+      "description": "Checklist templates"
+    },
+    "/checklists/{checklistId}": {
+      "schema": "Checklist",
+      "description": "Active checklists"
+    },
+    "/records/{recordId}": {
+      "schema": "ChecklistRecord",
+      "description": "Final inspection records"
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Workspace users"
+    },
+    "/roles/{roleId}": {
+      "schema": "Role",
+      "description": "Workspace roles"
+    }
+  }
+}

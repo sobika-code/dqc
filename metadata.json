@@ -1,0 +1,6 @@
+{
+  "name": "Admin Console",
+  "description": "An enterprise suite for managing dashboard, templates, projects, users and roles, and settings.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
