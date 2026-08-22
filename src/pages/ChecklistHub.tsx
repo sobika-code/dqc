@@ -25,7 +25,6 @@ import { cn } from '@/src/lib/utils';
 import { checklistService } from '@/src/services/checklistService';
 import { templateService } from '@/src/services/templateService';
 import { Checklist, Template, WorkflowStatus, ChecklistItem } from '@/src/types';
-import { auth } from '@/src/lib/firebase';
 import { motion, AnimatePresence } from 'framer-motion';
 
 type HubMode = 'list' | 'execution' | 'review';

@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { activityService } from '../services/activityService';
 import { Activity } from '../types';
-import { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import { Clock, FileText, RefreshCw, Trash2, AlertCircle, ChevronRight, ArrowLeft } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { motion, AnimatePresence } from 'framer-motion';
 
 export default function ActivityView() {
   const [activities, setActivities] = useState<Activity[]>([]);
-  const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<DocumentData> | undefined>();
+  const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
@@ -17,17 +16,17 @@ export default function ActivityView() {
     if (isLoadMore) setLoadingMore(true);
     else setLoading(true);
 
-    const result = await activityService.getRecentActivities(20, isLoadMore ? lastDoc : undefined);
-    
+    const result = await activityService.getRecentActivities(20, isLoadMore ? offset : 0);
+
     if (isLoadMore) {
       setActivities(prev => [...prev, ...result.activities]);
     } else {
       setActivities(result.activities);
     }
 
-    setLastDoc(result.lastDoc);
+    setOffset(result.nextOffset);
     setHasMore(result.activities.length === 20);
-    
+
     if (isLoadMore) setLoadingMore(false);
     else setLoading(false);
   };

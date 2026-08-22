@@ -1,100 +1,56 @@
-import { 
-  collection, 
-  addDoc, 
-  query, 
-  where, 
-  orderBy, 
-  onSnapshot,
-  updateDoc,
-  doc,
-  deleteDoc,
-  writeBatch
-} from 'firebase/firestore';
-import { db, auth } from '../lib/firebase';
+import { localDb } from '../lib/localDb';
+import { currentUser } from '../lib/session';
 import { Notification, NotificationType } from '../types';
 
 const COLLECTION_NAME = 'notifications';
+const CHANGE_EVENT = `localdb_${COLLECTION_NAME}_changed`;
 
 export const notificationService = {
   async notify(userId: string, title: string, message: string, type: NotificationType, projectId?: string) {
-    try {
-      const newNotification = {
-        userId,
-        title,
-        message,
-        type,
-        projectId,
-        read: false,
-        createdAt: new Date().toISOString(),
-      };
+    const notifications = localDb.readCollection<Notification>(COLLECTION_NAME);
 
-      await addDoc(collection(db, COLLECTION_NAME), newNotification);
-    } catch (error) {
-      console.error('Error sending notification:', error);
-    }
+    const newNotification: Notification = {
+      id: localDb.generateId('notif'),
+      userId,
+      title,
+      message,
+      type,
+      projectId,
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
+
+    notifications.push(newNotification);
+    localDb.writeCollection(COLLECTION_NAME, notifications);
   },
 
   subscribeToNotifications(callback: (notifications: Notification[]) => void) {
-    if (!auth.currentUser) return () => {};
-
-    const q = query(
-      collection(db, COLLECTION_NAME),
-      where('userId', '==', auth.currentUser.uid),
-      orderBy('createdAt', 'desc')
-    );
-
-    return onSnapshot(q, (snapshot) => {
-      const notifications = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as Notification[];
+    const load = () => {
+      const notifications = localDb.readCollection<Notification>(COLLECTION_NAME)
+        .filter(n => n.userId === currentUser.uid)
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
       callback(notifications);
-    }, (error) => {
-      console.error('Notification subscription error:', error);
-    });
+    };
+
+    load();
+    window.addEventListener(CHANGE_EVENT, load);
+    return () => window.removeEventListener(CHANGE_EVENT, load);
   },
 
   async markAsRead(notificationId: string) {
-    try {
-      const docRef = doc(db, COLLECTION_NAME, notificationId);
-      await updateDoc(docRef, { read: true });
-    } catch (error) {
-      console.error('Error marking notification as read:', error);
-    }
+    const notifications = localDb.readCollection<Notification>(COLLECTION_NAME);
+    const updated = notifications.map(n => n.id === notificationId ? { ...n, read: true } : n);
+    localDb.writeCollection(COLLECTION_NAME, updated);
   },
 
   async markAllAsRead() {
-    try {
-      if (!auth.currentUser) return;
-
-      const q = query(
-        collection(db, COLLECTION_NAME),
-        where('userId', '==', auth.currentUser.uid),
-        where('read', '==', false)
-      );
-
-      // Simple implementation: Mark first 50 as read (Firestore batch limit is 500)
-      const snapshot = await onSnapshot(q, async (snap) => {
-        const batch = writeBatch(db);
-        snap.docs.forEach(d => {
-          batch.update(d.ref, { read: true });
-        });
-        await batch.commit();
-      });
-      // Note: onSnapshot might not be the best for one-off write batches like this, 
-      // but for simplicity in a quick app it works if handled correctly.
-      // Better way is getDocs + batch.
-    } catch (error) {
-      console.error('Error marking all as read:', error);
-    }
+    const notifications = localDb.readCollection<Notification>(COLLECTION_NAME);
+    const updated = notifications.map(n => n.userId === currentUser.uid ? { ...n, read: true } : n);
+    localDb.writeCollection(COLLECTION_NAME, updated);
   },
 
   async clearNotification(notificationId: string) {
-    try {
-      const docRef = doc(db, COLLECTION_NAME, notificationId);
-      await deleteDoc(docRef);
-    } catch (error) {
-      console.error('Error clearing notification:', error);
-    }
+    const notifications = localDb.readCollection<Notification>(COLLECTION_NAME);
+    localDb.writeCollection(COLLECTION_NAME, notifications.filter(n => n.id !== notificationId));
   }
 };

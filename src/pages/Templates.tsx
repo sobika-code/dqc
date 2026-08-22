@@ -34,7 +34,7 @@ import { cn } from '@/src/lib/utils';
 import { templateService } from '@/src/services/templateService';
 import { projectService } from '@/src/services/projectService';
 import { Template, ChecklistItem, FieldType, Project, WorkflowStatus, TemplateVersion } from '@/src/types';
-import { auth } from '@/src/lib/firebase';
+import { currentUser } from '@/src/lib/session';
 import { motion, AnimatePresence } from 'framer-motion';
 
 type ViewMode = 'list' | 'editor';
@@ -118,7 +118,7 @@ export default function Templates() {
           id: `v-${Date.now()}`,
           version: nextNum,
           date: now,
-          author: auth.currentUser?.displayName || 'Alex Rivera',
+          author: currentUser.displayName || 'Alex Rivera',
           changes: status === 'Published' ? 'Published updated version' : 'Saved draft update'
         };
         updatedVersions = [...updatedVersions, newVersion];
@@ -591,7 +591,7 @@ export default function Templates() {
               </div>
               <div className="flex justify-between text-xs">
                 <span className="text-outline font-bold">Creator</span>
-                <span className="font-black text-primary">{auth.currentUser?.displayName || 'You'}</span>
+                <span className="font-black text-primary">{currentUser.displayName || 'You'}</span>
               </div>
               <div className="flex justify-between text-xs">
                 <span className="text-outline font-bold">Current State</span>

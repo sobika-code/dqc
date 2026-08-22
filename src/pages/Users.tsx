@@ -23,6 +23,7 @@ import {
 import { cn } from '@/src/lib/utils';
 import { User, Role } from '@/src/types';
 import { userService } from '../services/userService';
+import { authService } from '@/src/lib/auth';
 
 export default function Users() {
   const [users, setUsers] = useState<User[]>([]);
@@ -47,6 +48,9 @@ export default function Users() {
   const [newUserRole, setNewUserRole] = useState('Standard User');
   const [newUserStatus, setNewUserStatus] = useState<'Active' | 'Offline' | 'Suspended'>('Active');
   const [newUserPermissions, setNewUserPermissions] = useState<string[]>([]);
+
+  // Credentials modal (shown after inviting a new user or resetting a password)
+  const [credentialResult, setCredentialResult] = useState<{ name: string; email: string; password: string } | null>(null);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -158,7 +162,7 @@ export default function Users() {
     setIsUserModalOpen(true);
   };
 
-  // Save User to Firestore & Refetch
+  // Save user to the workspace directory & refetch. New invites also get login credentials.
   const handleSaveUser = async () => {
     if (!newUserName.trim() || !newUserEmail.trim()) {
       alert('Please fill out all required fields.');
@@ -166,6 +170,7 @@ export default function Users() {
     }
     try {
       setLoading(true);
+      const isNewUser = !editingUser;
       const finalId = editingUser ? editingUser.id : `u-${Date.now()}`;
       const userToSave: User = {
         id: finalId,
@@ -179,6 +184,11 @@ export default function Users() {
       await userService.saveUser(userToSave);
       await loadData();
       setIsUserModalOpen(false);
+
+      if (isNewUser) {
+        const tempPassword = authService.issueCredentials(finalId, newUserEmail);
+        setCredentialResult({ name: newUserName, email: newUserEmail, password: tempPassword });
+      }
     } catch (err) {
       console.error(err);
       setErrorMsg('Could not save user authorization profile settings.');
@@ -187,12 +197,20 @@ export default function Users() {
     }
   };
 
-  // Delete real user permanently from DB
+  // Reset a user's password and issue a fresh temporary one
+  const handleResetPassword = (user: User) => {
+    if (!confirm(`Generate a new temporary password for ${user.name}? Their current password will stop working.`)) return;
+    const tempPassword = authService.issueCredentials(user.id, user.email);
+    setCredentialResult({ name: user.name, email: user.email, password: tempPassword });
+  };
+
+  // Delete a user permanently, including their login credentials
   const handleDeleteUser = async (id: string) => {
     if (!confirm('Are you sure you want to permanently remove this user from workspace directory?')) return;
     try {
       setLoading(true);
       await userService.deleteUser(id);
+      authService.removeCredentials(id);
       await loadData();
     } catch (err) {
       console.error(err);
@@ -457,14 +475,21 @@ export default function Users() {
                     {/* Actions panel */}
                     <td className="px-8 py-5 text-right">
                       <div className="flex justify-end gap-1">
-                        <button 
+                        <button
                           onClick={() => handleOpenUserModal(user)}
-                          className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer" 
+                          className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
                           title="Modify User Role & Permissions"
                         >
                           <Edit className="w-4 h-4" />
                         </button>
-                        <button 
+                        <button
+                          onClick={() => handleResetPassword(user)}
+                          className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
+                          title="Reset Password"
+                        >
+                          <Key className="w-4 h-4" />
+                        </button>
+                        <button
                           onClick={() => handleDeleteUser(user.id)}
                           className="p-2 text-on-surface-variant hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
                           title="Revoke Access"
@@ -747,6 +772,45 @@ export default function Users() {
                 className="px-8 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-widest shadow-lg hover:brightness-110 transition-all active:scale-95 cursor-pointer"
               >
                 {editingUser ? 'Save Changes' : 'Send Invite'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Temporary Credentials Reveal Modal */}
+      {credentialResult && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-surface w-full max-w-md rounded-2xl shadow-overlay overflow-hidden animate-in fade-in zoom-in duration-300">
+            <div className="p-6 border-b border-outline-variant flex items-center gap-3 bg-surface-container-low">
+              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
+                <Key className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-on-surface">Temporary Password Issued</h3>
+                <p className="text-xs text-on-surface-variant font-medium">Share this with {credentialResult.name} to let them sign in.</p>
+              </div>
+            </div>
+            <div className="p-8 space-y-6">
+              <div className="space-y-2">
+                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Email</label>
+                <p className="px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-mono font-bold text-on-surface">{credentialResult.email}</p>
+              </div>
+              <div className="space-y-2">
+                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Temporary Password</label>
+                <p className="px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-mono font-bold text-primary tracking-wider">{credentialResult.password}</p>
+              </div>
+              <div className="p-3 bg-amber-50 border border-amber-100 rounded-lg flex items-start gap-2 text-left">
+                <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                <p className="text-xs text-amber-700 font-medium leading-relaxed">This password won't be shown again. Copy it now, or issue a new one later from the Reset Password action.</p>
+              </div>
+            </div>
+            <div className="p-6 bg-surface-container-low border-t border-outline-variant flex justify-end">
+              <button
+                onClick={() => setCredentialResult(null)}
+                className="px-8 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-widest shadow-lg hover:brightness-110 transition-all active:scale-95 cursor-pointer"
+              >
+                Done
               </button>
             </div>
           </div>

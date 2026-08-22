@@ -57,7 +57,6 @@ export default function RecentActivity({ onViewAll }: RecentActivityProps) {
     <div className="bento-card overflow-hidden flex flex-col p-0 shadow-soft">
       <div className="p-6 border-b border-outline-variant bg-surface-container-low/30">
         <h2 className="text-xl font-bold text-on-surface">Recent Activity</h2>
-        <p className="text-xs text-on-surface-variant font-bold uppercase tracking-widest mt-1 opacity-70">Enterprise Operations Log</p>
       </div>
       
       <div className="flex-1 overflow-y-auto divide-y divide-outline-variant min-h-[300px]">

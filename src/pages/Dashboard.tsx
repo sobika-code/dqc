@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import StatusCards from '@/src/components/dashboard/StatusCards';
 import PerformanceChart from '@/src/components/dashboard/PerformanceChart';
 import RecentActivity from '@/src/components/dashboard/RecentActivity';
-import { PageType, Project } from '@/src/types';
+import { PageType, Project, Checklist } from '@/src/types';
 import { projectService } from '@/src/services/projectService';
-import { auth } from '@/src/lib/firebase';
-import { MoreVertical, Filter, ArrowUpRight, ClipboardList, FileText, ShieldCheck, Clock } from 'lucide-react';
+import { checklistService } from '@/src/services/checklistService';
+import { currentUser } from '@/src/lib/session';
+import { MoreVertical, Filter, ClipboardCheck } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 
 interface DashboardProps {
@@ -14,21 +15,36 @@ interface DashboardProps {
 
 export default function Dashboard({ onPageChange }: DashboardProps) {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [checklists, setChecklists] = useState<Checklist[]>([]);
   const [loading, setLoading] = useState(true);
   const [sortOrder, setSortOrder] = useState<'default' | 'urgency'>('default');
 
   useEffect(() => {
-    const fetchProjects = async () => {
+    const fetchData = async () => {
       setLoading(true);
       await projectService.testConnection();
-      const data = await projectService.getProjects();
-      setProjects(data);
+      const [projectData, checklistData] = await Promise.all([
+        projectService.getProjects(),
+        checklistService.getChecklists()
+      ]);
+      setProjects(projectData);
+      setChecklists(checklistData);
       setLoading(false);
     };
-    fetchProjects();
+    fetchData();
   }, []);
 
-  const userId = auth.currentUser?.uid;
+  const inspectionStatusByProject = React.useMemo(() => {
+    return projects.map((project) => {
+      const projectChecklists = checklists.filter(c => c.projectId === project.id);
+      const completed = projectChecklists.filter(c => c.status === 'Approved').length;
+      const rework = projectChecklists.filter(c => c.status === 'Rework' || c.status === 'Rejected').length;
+      const pending = projectChecklists.length - completed - rework;
+      return { project, total: projectChecklists.length, completed, pending, rework };
+    });
+  }, [projects, checklists]);
+
+  const userId = currentUser.uid;
   const assignedProjects = projects.filter(p => p.assigneeIds?.includes(userId || '') || p.createdBy === userId);
   const selectedProject = assignedProjects[0];
 
@@ -68,33 +84,46 @@ export default function Dashboard({ onPageChange }: DashboardProps) {
       
       <StatusCards projects={projects} />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button 
-          onClick={() => onPageChange('Checklists')}
-          className="bento-card bg-primary text-white hover:brightness-110 transition-all flex flex-col items-center justify-center gap-3 py-10 group"
-        >
-          <ClipboardList className="w-10 h-10 group-hover:scale-110 transition-transform" />
-          <span className="font-black text-sm uppercase tracking-widest">Active Inspections</span>
-        </button>
-        <button 
-          onClick={() => onPageChange('Templates')}
-          className="bento-card border-none bg-surface-container-high hover:bg-surface-container-highest transition-all flex flex-col items-center justify-center gap-3 py-10 group"
-        >
-          <FileText className="w-10 h-10 text-primary group-hover:scale-110 transition-transform" />
-          <span className="font-black text-sm uppercase tracking-widest text-on-surface">Manage Protocols</span>
-        </button>
-        <button 
-          onClick={() => onPageChange('Records')}
-          className="bento-card border-none bg-surface-container-high hover:bg-surface-container-highest transition-all flex flex-col items-center justify-center gap-3 py-10 group"
-        >
-          <ShieldCheck className="w-10 h-10 text-green-600 group-hover:scale-110 transition-transform" />
-          <span className="font-black text-sm uppercase tracking-widest text-on-surface">Compliance Ledger</span>
-        </button>
-        <div className="bento-card border-2 border-dashed border-outline-variant flex flex-col items-center justify-center gap-2 py-10 opacity-60">
-          <Clock className="w-8 h-8 text-outline" />
-          <span className="font-bold text-xs uppercase tracking-widest text-outline">Analytics Coming Soon</span>
+      <section className="bento-card p-0 overflow-hidden shadow-soft">
+        <div className="px-8 py-6 border-b border-outline-variant bg-surface-container-low/30">
+          <h2 className="text-xl font-bold text-on-surface">Inspection Status by Project</h2>
+          <p className="text-xs text-on-surface-variant font-medium mt-1">How many inspections are complete, pending, or need rework, per project</p>
         </div>
-      </div>
+
+        {inspectionStatusByProject.length === 0 ? (
+          <div className="py-16 text-center">
+            <ClipboardCheck className="w-10 h-10 text-outline mx-auto mb-3 opacity-20" />
+            <p className="text-sm font-bold text-on-surface-variant">No projects yet</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-outline-variant">
+            {inspectionStatusByProject.map(({ project, total, completed, pending, rework }) => (
+              <div key={project.id} className="px-8 py-5 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-8">
+                <div className="sm:w-56 shrink-0">
+                  <p className="font-bold text-on-surface">{project.name}</p>
+                  <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest opacity-70">{project.division}</p>
+                </div>
+
+                <div className="flex-1 flex items-center gap-2 h-2 rounded-full overflow-hidden bg-surface-container-highest">
+                  {total > 0 && (
+                    <>
+                      <div className="h-full bg-green-500" style={{ width: `${(completed / total) * 100}%` }} />
+                      <div className="h-full bg-orange-500" style={{ width: `${(rework / total) * 100}%` }} />
+                      <div className="h-full bg-blue-400" style={{ width: `${(pending / total) * 100}%` }} />
+                    </>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-4 text-xs font-bold shrink-0">
+                  <span className="flex items-center gap-1.5 text-green-700"><span className="w-2 h-2 rounded-full bg-green-500" />{completed} Completed</span>
+                  <span className="flex items-center gap-1.5 text-blue-700"><span className="w-2 h-2 rounded-full bg-blue-400" />{pending} Pending</span>
+                  <span className="flex items-center gap-1.5 text-orange-700"><span className="w-2 h-2 rounded-full bg-orange-500" />{rework} Rework</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <PerformanceChart projects={projects} />

@@ -25,16 +25,16 @@ import { projectService } from '@/src/services/projectService';
 import { templateService } from '@/src/services/templateService';
 import { checklistService } from '@/src/services/checklistService';
 import { Project, ProjectStatus, Template } from '@/src/types';
-import { auth } from '@/src/lib/firebase';
+import { currentUser } from '@/src/lib/session';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 
 const PREDEFINED_PROJECTS: Partial<Project>[] = [
   { name: 'G Gaiter', division: 'Medical', version: 'V1.0', deadline: '2023-12-01' },
-  { name: 'G Gaiter', division: 'Medical', version: 'V2.0', deadline: '2024-01-15' },
-  { name: 'G Gaiter', division: 'Medical', version: 'V3.0', deadline: '2024-03-30' },
+  { name: 'G Kai', division: 'Medical', version: 'V1.0', deadline: '2024-01-15' },
   { name: 'Bandicoot', division: 'Cleantech', version: 'V1.0', deadline: '2024-02-10' },
-  { name: 'Bandicoot Mobility', division: 'Cleantech', version: 'V1.2', deadline: '2024-04-05' },
+  { name: 'Bandicoot Mini', division: 'Cleantech', version: 'V1.0', deadline: '2024-03-05' },
+  { name: 'Mobility Plus', division: 'Cleantech', version: 'V1.0', deadline: '2024-04-05' },
 ];
 
 export default function Projects({ onPageChange }: { onPageChange?: (page: any) => void }) {
@@ -91,7 +91,7 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
         description: template.description,
         items: template.items,
         status: 'Draft',
-        assignedTo: auth.currentUser?.displayName || 'Inspector'
+        assignedTo: currentUser.displayName || 'Inspector'
       });
       setIsTemplateModalOpen(false);
       if (onPageChange) onPageChange('Checklists');

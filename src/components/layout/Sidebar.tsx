@@ -1,19 +1,21 @@
 import React from 'react';
-import { 
-  BarChart2, 
-  FileText, 
-  Briefcase, 
-  Users, 
+import {
+  BarChart2,
+  FileText,
+  Briefcase,
+  Users,
   Settings,
   LayoutDashboard,
   Clock,
   ClipboardList,
-  ShieldCheck
+  ShieldCheck,
+  ClipboardCheck,
+  LogOut
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { PageType } from '@/src/types';
-import { auth } from '@/src/lib/firebase';
-import { LogOut } from 'lucide-react';
+import { currentUser } from '@/src/lib/session';
+import { authService } from '@/src/lib/auth';
 
 interface SidebarProps {
   currentPage: PageType;
@@ -32,13 +34,18 @@ const navItems: { label: string; icon: any; page: PageType }[] = [
 ];
 
 export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
-  const user = auth.currentUser;
+  const user = currentUser;
 
   return (
     <aside className="fixed left-0 top-0 h-full w-64 bg-surface border-r border-outline-variant flex flex-col py-8 px-4 gap-4 z-50">
-      <div className="px-4 mb-8">
-        <h1 className="text-xl font-bold text-primary leading-tight">Welcome to QC Inspector Automate</h1>
-        <p className="text-on-surface-variant text-[10px] font-bold uppercase tracking-widest mt-1">Enterprise Suite</p>
+      <div className="px-4 mb-8 flex items-center gap-2.5">
+        <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shrink-0">
+          <ClipboardCheck className="w-4 h-4 text-white" />
+        </div>
+        <div>
+          <h1 className="text-base font-black text-primary leading-tight">Digital Quality Checklist</h1>
+          <p className="text-on-surface-variant text-[10px] font-bold uppercase tracking-widest mt-0.5">Enterprise Suite</p>
+        </div>
       </div>
 
       <nav className="flex-1 flex flex-col gap-1">
@@ -74,9 +81,9 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
             <p className="text-[10px] uppercase font-bold text-on-surface-variant truncate tracking-wider">Active Portal</p>
           </div>
         </div>
-        
-        <button 
-          onClick={() => auth.signOut()}
+
+        <button
+          onClick={() => authService.logout()}
           className="w-full flex items-center gap-3 px-4 py-3 text-red-500 hover:bg-red-50 rounded-lg transition-all text-sm font-bold uppercase tracking-widest"
         >
           <LogOut className="w-4 h-4" />

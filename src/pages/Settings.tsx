@@ -17,7 +17,7 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
-import { auth } from '@/src/lib/firebase';
+import { currentUser } from '@/src/lib/session';
 import { getSavedPalette, getSavedMode, applyTheme, PALETTES } from '../lib/theme';
 
 export default function Settings() {
@@ -25,7 +25,7 @@ export default function Settings() {
   const [currentPalette, setCurrentPalette] = React.useState(getSavedPalette());
   const [currentMode, setCurrentMode] = React.useState(getSavedMode());
   const [isSaved, setIsSaved] = React.useState(false);
-  const user = auth.currentUser;
+  const user = currentUser;
 
   React.useEffect(() => {
     const handleThemeChange = (e: Event) => {

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Bell, HelpCircle, X, Check, Sun, Moon } from 'lucide-react';
 import { PageType, Notification } from '@/src/types';
-import { auth } from '@/src/lib/firebase';
+import { currentUser } from '@/src/lib/session';
 import { cn } from '@/src/lib/utils';
 import { notificationService } from '@/src/services/notificationService';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -12,7 +12,7 @@ interface TopBarProps {
 }
 
 export default function TopBar({ currentPage }: TopBarProps) {
-  const user = auth.currentUser;
+  const user = currentUser;
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
   const [themeMode, setThemeMode] = useState(getSavedMode());
@@ -175,13 +175,8 @@ export default function TopBar({ currentPage }: TopBarProps) {
         <div className="flex items-center gap-3 pl-4 border-l border-outline-variant">
           <div className="text-right hidden sm:block">
             <p className="text-sm font-bold text-on-surface leading-none">{user?.displayName || 'Inspector'}</p>
-            <p className="text-[10px] text-on-surface-variant uppercase tracking-wider font-semibold">Active Member</p>
+            <p className="text-[10px] text-on-surface-variant uppercase tracking-wider font-semibold">{user?.role || 'Member'}</p>
           </div>
-          <img
-            src={user?.photoURL || 'https://lh3.googleusercontent.com/a/default-user'}
-            alt="User Profile"
-            className="w-10 h-10 rounded-full border-2 border-primary object-cover"
-          />
         </div>
       </div>
     </header>
