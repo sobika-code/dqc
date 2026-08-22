@@ -26,6 +26,8 @@ import { templateService } from '@/src/services/templateService';
 import { checklistService } from '@/src/services/checklistService';
 import { Project, ProjectStatus, Template } from '@/src/types';
 import { currentUser } from '@/src/lib/session';
+import { SkeletonRow } from '@/src/components/ui/Skeleton';
+import { toast } from '@/src/lib/toast';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 
@@ -33,8 +35,8 @@ const PREDEFINED_PROJECTS: Partial<Project>[] = [
   { name: 'G Gaiter', division: 'Medical', version: 'V1.0', deadline: '2023-12-01' },
   { name: 'G Kai', division: 'Medical', version: 'V1.0', deadline: '2024-01-15' },
   { name: 'Bandicoot', division: 'Cleantech', version: 'V1.0', deadline: '2024-02-10' },
-  { name: 'Bandicoot Mini', division: 'Cleantech', version: 'V1.0', deadline: '2024-03-05' },
-  { name: 'Mobility Plus', division: 'Cleantech', version: 'V1.0', deadline: '2024-04-05' },
+  { name: 'Bandicoot Mobility Plus', division: 'Cleantech', version: 'V1.0', deadline: '2024-03-05' },
+  { name: 'Bandicoot X', division: 'Cleantech', version: 'V1.0', deadline: '2024-04-05' },
 ];
 
 export default function Projects({ onPageChange }: { onPageChange?: (page: any) => void }) {
@@ -94,9 +96,10 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
         assignedTo: currentUser.displayName || 'Inspector'
       });
       setIsTemplateModalOpen(false);
+      toast.success('Inspection started', `${template.name} launched for ${selectedProject.name}.`);
       if (onPageChange) onPageChange('Checklists');
     } catch (e) {
-      alert('Error starting inspection');
+      toast.error('Could not start inspection', 'Please try again.');
     }
   };
 
@@ -138,24 +141,36 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
   const handleSave = async () => {
     if (editingProject) {
       await projectService.updateProject(editingProject.id, formData);
+      toast.success('Project updated', `${formData.name} was saved.`);
     } else {
       await projectService.createProject(formData);
+      toast.success('Project created', `${formData.name} was added to the portfolio.`);
     }
     setIsModalOpen(false);
     fetchProjects();
   };
 
   const handleDelete = async (id: string) => {
+    const project = projects.find(p => p.id === id);
     if (window.confirm('Are you sure you want to delete this project?')) {
       await projectService.deleteProject(id);
+      toast.success('Project deleted', project ? `${project.name} was removed.` : undefined);
       fetchProjects();
     }
   };
 
   const handleSeed = async () => {
+    if (!confirm('This will replace all current projects with the predefined Medical & Cleantech sample set. Continue?')) return;
+
+    setLoading(true);
+    const existing = await projectService.getProjects();
+    for (const p of existing) {
+      await projectService.deleteProject(p.id);
+    }
     for (const p of PREDEFINED_PROJECTS) {
       await projectService.createProject(p);
     }
+    toast.success('Predefined projects seeded', `Replaced with ${PREDEFINED_PROJECTS.length} sample projects (Medical & Cleantech).`);
     fetchProjects();
   };
 
@@ -181,7 +196,7 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
     switch (status) {
       case 'Pending': return <Clock className="w-3.5 h-3.5 text-blue-500" />;
       case 'Completed': return <CheckCircle2 className="w-3.5 h-3.5 text-green-500" />;
-      case 'Rework': return <RotateCcw className="w-3.5 h-3.5 text-orange-500" />;
+      case 'Rework': return <RotateCcw className="w-3.5 h-3.5 text-amber-500" />;
       case 'Overdue': return <AlertCircle className="w-3.5 h-3.5 text-red-500" />;
     }
   };
@@ -190,34 +205,34 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
     switch (status) {
       case 'Pending': return 'bg-blue-50 text-blue-700 border-blue-100';
       case 'Completed': return 'bg-green-50 text-green-700 border-green-100';
-      case 'Rework': return 'bg-orange-50 text-orange-700 border-orange-100';
+      case 'Rework': return 'bg-amber-50 text-amber-700 border-amber-100';
       case 'Overdue': return 'bg-red-50 text-red-700 border-red-100';
     }
   };
 
   return (
     <div className="space-y-6 h-full flex flex-col">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-4">
         <div>
           <h2 className="text-3xl font-bold text-on-surface">Project Management</h2>
           <p className="text-sm text-on-surface-variant font-medium">Create and track inspection workloads</p>
         </div>
-        <div className="flex gap-4">
-          <button 
+        <div className="flex flex-wrap gap-3">
+          <button
             onClick={handleSeed}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-outline-variant hover:bg-surface-container-high text-xs font-bold uppercase tracking-widest transition-all"
+            className="btn-press flex items-center gap-2 px-4 py-2 rounded-lg border border-outline-variant hover:bg-surface-container-high text-xs font-bold uppercase tracking-widest transition-all min-h-[44px]"
           >
             <PlusCircle className="w-4 h-4" /> Seed Predefined
           </button>
-          <button 
+          <button
             onClick={exportPDF}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg border border-outline-variant hover:bg-surface-container-high text-xs font-bold uppercase tracking-widest transition-all"
+            className="btn-press flex items-center gap-2 px-4 py-2 rounded-lg border border-outline-variant hover:bg-surface-container-high text-xs font-bold uppercase tracking-widest transition-all min-h-[44px]"
           >
             <Download className="w-4 h-4" /> Export PDF
           </button>
-          <button 
+          <button
             onClick={() => handleOpenModal()}
-            className="bg-primary text-white px-6 py-2.5 rounded-lg font-bold flex items-center gap-2 shadow-lg hover:brightness-110 transition-all active:scale-95 text-xs uppercase tracking-widest"
+            className="btn-press bg-primary text-white px-6 py-2.5 rounded-lg font-bold flex items-center gap-2 shadow-lg hover:brightness-110 transition-all text-xs uppercase tracking-widest min-h-[44px]"
           >
             <Plus className="w-4 h-4" /> Add Project
           </button>
@@ -275,14 +290,11 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
             </thead>
             <tbody className="divide-y divide-outline-variant/50">
               {loading ? (
-                <tr>
-                  <td colSpan={5} className="px-8 py-20 text-center">
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-                      <p className="text-sm font-medium text-on-surface-variant">Loading projects...</p>
-                    </div>
-                  </td>
-                </tr>
+                Array.from({ length: 5 }).map((_, i) => (
+                  <tr key={i}>
+                    <td colSpan={5} className="p-0"><SkeletonRow /></td>
+                  </tr>
+                ))
               ) : filteredProjects.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-8 py-20 text-center">
@@ -326,17 +338,17 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
                     </td>
                     <td className="px-8 py-5">
                       <div className="flex items-center gap-1">
-                        <button 
+                        <button
                           onClick={() => handleStartInspection(p)}
-                          className="p-2 text-primary hover:bg-primary/10 rounded-lg transition-all"
+                          className="icon-glow p-2 text-primary hover:bg-primary/10 rounded-lg transition-all"
                           title="Start Inspection"
                         >
                           <CheckSquare className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleOpenModal(p)} className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded-lg transition-all">
+                        <button onClick={() => handleOpenModal(p)} className="icon-glow p-2 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded-lg transition-all">
                           <Edit className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleDelete(p.id)} className="p-2 text-on-surface-variant hover:text-red-500 hover:bg-red-50 rounded-lg transition-all">
+                        <button onClick={() => handleDelete(p.id)} className="icon-glow p-2 text-on-surface-variant hover:text-red-500 hover:bg-red-50 rounded-lg transition-all">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>

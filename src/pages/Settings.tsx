@@ -1,8 +1,6 @@
 import React from 'react';
-import { 
-  User, 
-  Palette, 
-  Sliders, 
+import {
+  Sliders,
   Camera, 
   Lock, 
   CheckCircle, 
@@ -19,9 +17,9 @@ import {
 import { cn } from '@/src/lib/utils';
 import { currentUser } from '@/src/lib/session';
 import { getSavedPalette, getSavedMode, applyTheme, PALETTES } from '../lib/theme';
+import Avatar from '@/src/components/ui/Avatar';
 
 export default function Settings() {
-  const [activeTab, setActiveTab] = React.useState('Account');
   const [currentPalette, setCurrentPalette] = React.useState(getSavedPalette());
   const [currentMode, setCurrentMode] = React.useState(getSavedMode());
   const [isSaved, setIsSaved] = React.useState(false);
@@ -71,36 +69,16 @@ export default function Settings() {
   const firstName = displayName.split(' ')[0] || 'Alex';
   const lastName = displayName.split(' ').slice(1).join(' ') || 'Rivera';
   const email = user?.email || 'alex.rivera@enterprise-suite.com';
-  const avatar = user?.photoURL || 'https://lh3.googleusercontent.com/aida-public/AB6AXuBeH3gigh1NKWpCf_Xjz8tJtY7EysuU27dsZRZh9AhRILN3G_v3YfkhN_UwdsyXjLCXGYMahCTjHg671mknwrH7MQ_5Gw5uMWxGeYi1oNj26LOw18y1K1LdKWtcSGdqHfO7OT7AMUrQ0AIbfezWKdfSK0VL4ETrjRuqL58UBnNhF0w3qfRw2U4bBNRyQ92VseMHh-kAO4RkNi227YPqngh56wBqjc2xz94BjdeHEAsVONAgTtGSNGEuOeNF4WYcmhVA1N9ACK_IgQZD';
 
   return (
     <div className="space-y-10">
-      <div className="border-b border-outline-variant">
-        <div className="flex gap-10">
-          {[
-            { id: 'Account', icon: User },
-            { id: 'Theme', icon: Palette },
-            { id: 'User Preferences', icon: Sliders },
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={cn(
-                "pb-4 flex items-center gap-2 text-sm font-bold uppercase tracking-widest transition-all relative",
-                activeTab === tab.id
-                  ? "text-primary after:absolute after:bottom-[-1px] after:left-0 after:right-0 after:h-0.5 after:bg-primary"
-                  : "text-on-surface-variant hover:text-primary"
-              )}
-            >
-              <tab.icon className="w-4 h-4" />
-              {tab.id}
-            </button>
-          ))}
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold text-on-surface">Settings</h1>
+        <p className="text-sm text-on-surface-variant font-medium mt-1">Manage your account, appearance, and preferences.</p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter">
-        <div className="lg:col-span-8 space-y-gutter">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="lg:col-span-8 space-y-8">
           <section className="bento-card">
             <h2 className="text-2xl font-bold text-on-surface mb-2">Account Profile</h2>
             <p className="text-on-surface-variant text-sm font-medium mb-8">Manage your personal information and how it appears across the workspace.</p>
@@ -108,12 +86,7 @@ export default function Settings() {
             <div className="flex flex-col md:flex-row gap-10">
               <div className="flex flex-col items-center gap-4">
                 <div className="relative group">
-                  <img 
-                    src={avatar} 
-                    alt="Profile" 
-                    className="w-32 h-32 rounded-full border-4 border-surface-container-high object-cover shadow-soft"
-                    referrerPolicy="no-referrer"
-                  />
+                  <Avatar name={displayName} size="lg" className="w-32 h-32 text-3xl border-4 border-surface-container-high shadow-soft" />
                   <button className="absolute bottom-0 right-0 bg-primary text-white p-2 rounded-full shadow-overlay hover:scale-110 transition-all border-4 border-white">
                     <Camera className="w-4 h-4" />
                   </button>
@@ -208,7 +181,7 @@ export default function Settings() {
           </section>
         </div>
 
-        <aside className="lg:col-span-4 space-y-gutter">
+        <aside className="lg:col-span-4 space-y-8">
           <section className="bento-card">
             <div className="flex items-center gap-3 mb-6">
               <Sun className="w-5 h-5 text-primary" />

@@ -1,21 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Users as UsersIcon, 
-  UserCheck, 
-  UserPlus, 
-  UserX, 
-  FileDown, 
-  Filter, 
-  Search, 
-  MoreVertical, 
-  Edit, 
-  Key, 
-  ChevronLeft, 
-  ChevronRight, 
-  Plus, 
-  Trash2, 
-  Shield, 
-  CheckCircle2, 
+import {
+  Users as UsersIcon,
+  UserCheck,
+  UserPlus,
+  UserX,
+  FileDown,
+  Search,
+  Edit,
+  Key,
+  ChevronLeft,
+  ChevronRight,
+  Trash2,
+  CheckCircle2,
   X,
   RefreshCw,
   AlertCircle
@@ -24,6 +20,9 @@ import { cn } from '@/src/lib/utils';
 import { User, Role } from '@/src/types';
 import { userService } from '../services/userService';
 import { authService } from '@/src/lib/auth';
+import { SkeletonRow } from '@/src/components/ui/Skeleton';
+import Avatar from '@/src/components/ui/Avatar';
+import { toast } from '@/src/lib/toast';
 
 export default function Users() {
   const [users, setUsers] = useState<User[]>([]);
@@ -35,17 +34,12 @@ export default function Users() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'All' | 'Admins' | 'Standard'>('All');
 
-  // Roles modal state
-  const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
-  const [editingRole, setEditingRole] = useState<Role | null>(null);
-  const [newRole, setNewRole] = useState<Partial<Role>>({ name: '', description: '', permissions: [] });
-
   // Users modal state
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [newUserName, setNewUserName] = useState('');
   const [newUserEmail, setNewUserEmail] = useState('');
-  const [newUserRole, setNewUserRole] = useState('Standard User');
+  const [newUserRole, setNewUserRole] = useState('QC Inspector');
   const [newUserStatus, setNewUserStatus] = useState<'Active' | 'Offline' | 'Suspended'>('Active');
   const [newUserPermissions, setNewUserPermissions] = useState<string[]>([]);
 
@@ -81,64 +75,13 @@ export default function Users() {
   // Compute stats dynamically from the real-time user database
   const totalUsersCount = users.length;
   const superAdminsCount = users.filter(u => u.role.toLowerCase().includes('admin')).length;
-  const activeCount = users.filter(u => u.status === 'Active').length;
   const suspendedCount = users.filter(u => u.status === 'Suspended').length;
 
   const stats = [
     { label: 'Total Workspace Members', value: String(totalUsersCount), change: 'Synchronized live', icon: UsersIcon, color: 'text-primary', bg: 'bg-primary/10' },
     { label: 'Authorized Admins', value: String(superAdminsCount), change: 'Active now', icon: UserCheck, color: 'text-secondary', bg: 'bg-secondary-container/20' },
-    { label: 'Active Sessions', value: String(activeCount), change: 'Status: Live', icon: UserPlus, color: 'text-tertiary', bg: 'bg-tertiary-fixed/30' },
     { label: 'Suspended Accounts', value: String(suspendedCount), change: 'Requires compliance review', icon: UserX, color: 'text-red-500', bg: 'bg-red-50' },
   ];
-
-  // Open modal config for role
-  const handleOpenRoleModal = (role?: Role) => {
-    if (role) {
-      setEditingRole(role);
-      setNewRole(role);
-    } else {
-      setEditingRole(null);
-      setNewRole({ name: '', description: '', permissions: [] });
-    }
-    setIsRoleModalOpen(true);
-  };
-
-  // Save Role to Firestore & Refetch
-  const handleSaveRole = async () => {
-    if (!newRole.name?.trim()) return;
-    try {
-      setLoading(true);
-      const finalId = editingRole ? editingRole.id : `r-${Date.now()}`;
-      const roleToSave: Role = {
-        id: finalId,
-        name: newRole.name,
-        description: newRole.description || '',
-        permissions: newRole.permissions || []
-      };
-      await userService.saveRole(roleToSave);
-      await loadData();
-      setIsRoleModalOpen(false);
-    } catch (err) {
-      console.error(err);
-      setErrorMsg('Could not update role access registry.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Delete Role & Refetch
-  const handleDeleteRole = async (id: string) => {
-    if (!confirm('Are you sure you want to permanently delete this role definition?')) return;
-    try {
-      setLoading(true);
-      await userService.deleteRole(id);
-      await loadData();
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   // Open modal config for User Invite or Edit
   const handleOpenUserModal = (user?: User) => {
@@ -153,11 +96,11 @@ export default function Users() {
       setEditingUser(null);
       setNewUserName('');
       setNewUserEmail('');
-      setNewUserRole('Standard User');
+      const defaultRole = roles[0]?.name || 'QC Inspector';
+      setNewUserRole(defaultRole);
       setNewUserStatus('Active');
-      // Set standard default permissions for standard user
-      const defaultRoleObj = roles.find(r => r.name === 'Standard User');
-      setNewUserPermissions(defaultRoleObj ? defaultRoleObj.permissions : ['View Projects', 'Edit Own Work']);
+      const defaultRoleObj = roles.find(r => r.name === defaultRole);
+      setNewUserPermissions(defaultRoleObj ? defaultRoleObj.permissions : ['View']);
     }
     setIsUserModalOpen(true);
   };
@@ -165,7 +108,7 @@ export default function Users() {
   // Save user to the workspace directory & refetch. New invites also get login credentials.
   const handleSaveUser = async () => {
     if (!newUserName.trim() || !newUserEmail.trim()) {
-      alert('Please fill out all required fields.');
+      toast.error('Missing required fields', 'Please provide a name and email.');
       return;
     }
     try {
@@ -179,7 +122,7 @@ export default function Users() {
         role: newUserRole,
         status: newUserStatus,
         permissions: newUserPermissions,
-        avatar: editingUser ? editingUser.avatar : `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(newUserName)}`
+        avatar: editingUser ? editingUser.avatar : ''
       };
       await userService.saveUser(userToSave);
       await loadData();
@@ -188,10 +131,13 @@ export default function Users() {
       if (isNewUser) {
         const tempPassword = authService.issueCredentials(finalId, newUserEmail);
         setCredentialResult({ name: newUserName, email: newUserEmail, password: tempPassword });
+      } else {
+        toast.success('User updated', `${newUserName}'s profile was saved.`);
       }
     } catch (err) {
       console.error(err);
       setErrorMsg('Could not save user authorization profile settings.');
+      toast.error('Could not save user', 'Please try again.');
     } finally {
       setLoading(false);
     }
@@ -206,25 +152,19 @@ export default function Users() {
 
   // Delete a user permanently, including their login credentials
   const handleDeleteUser = async (id: string) => {
+    const target = users.find(u => u.id === id);
     if (!confirm('Are you sure you want to permanently remove this user from workspace directory?')) return;
     try {
       setLoading(true);
       await userService.deleteUser(id);
       authService.removeCredentials(id);
+      toast.success('User removed', target ? `${target.name} was removed from the workspace.` : undefined);
       await loadData();
     } catch (err) {
       console.error(err);
+      toast.error('Could not remove user');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const togglePermission = (perm: string) => {
-    const currentPerms = newRole.permissions || [];
-    if (currentPerms.includes(perm)) {
-      setNewRole({ ...newRole, permissions: currentPerms.filter(p => p !== perm) });
-    } else {
-      setNewRole({ ...newRole, permissions: [...currentPerms, perm] });
     }
   };
 
@@ -247,17 +187,16 @@ export default function Users() {
   };
 
   const availablePermissions = [
-    'Billing', 
-    'Security', 
-    'User Management', 
-    'Roles', 
-    'System Settings', 
-    'Analytics', 
-    'Projects', 
-    'Templates', 
-    'User View', 
-    'View Projects', 
-    'Edit Own Work'
+    'View',
+    'Create',
+    'Edit',
+    'Delete',
+    'Submit',
+    'Approve',
+    'Reject',
+    'Export',
+    'Upload',
+    'Comment'
   ];
 
   // Real-time client-side filters and searches over compiled live users state
@@ -297,12 +236,12 @@ export default function Users() {
   const paginatedUsers = queriedUsers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
-    <div className="space-y-10 pb-20">
+    <div className="space-y-6 pb-12">
       {/* Header Area */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
         <div>
           <h2 className="text-3xl font-bold text-on-surface">Workspace Directory</h2>
-          <p className="text-lg text-on-surface-variant font-medium mt-1">
+          <p className="text-sm text-on-surface-variant font-medium mt-1">
             Audit workforce credentials, modify active roles, and synchronize security permissions dynamically.
           </p>
         </div>
@@ -339,7 +278,7 @@ export default function Users() {
       )}
 
       {/* Grid Counters */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {stats.map((stat, i) => (
           <div key={i} className="bento-card">
             <div className="flex items-center justify-between mb-4">
@@ -400,36 +339,30 @@ export default function Users() {
           </div>
         </div>
 
-        {/* Loading Spinner */}
+        {/* Loading Skeleton */}
         {loading ? (
-          <div className="h-64 flex flex-col justify-center items-center gap-3">
-            <div className="w-8 h-8 border-3 border-primary border-t-transparent rounded-full animate-spin" />
-            <span className="text-xs font-bold text-outline uppercase tracking-widest">Calling database records...</span>
+          <div className="divide-y divide-outline-variant">
+            {Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} />)}
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left min-w-[800px]">
               <thead>
                 <tr className="bg-surface-container-low/50">
-                  <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Name</th>
-                  <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Role</th>
-                  <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">System Permissions</th>
-                  <th className="px-8 py-4 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Status</th>
-                  <th className="px-8 py-4 text-right border-b border-outline-variant"></th>
+                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Name</th>
+                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Role</th>
+                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">System Permissions</th>
+                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Status</th>
+                  <th className="px-6 py-3.5 text-right border-b border-outline-variant"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-outline-variant">
                 {paginatedUsers.map((user) => (
                   <tr key={user.id} className="hover:bg-surface-container-low transition-colors duration-200">
                     {/* Visual Profiling */}
-                    <td className="px-8 py-5">
+                    <td className="px-6 py-3.5">
                       <div className="flex items-center gap-3">
-                        <img 
-                          src={user.avatar} 
-                          alt={user.name} 
-                          className="w-10 h-10 rounded-full border border-outline-variant bg-surface" 
-                          referrerPolicy="no-referrer"
-                        />
+                        <Avatar name={user.name} />
                         <div>
                           <p className="text-sm font-bold text-on-surface">{user.name}</p>
                           <p className="text-[10px] font-semibold text-on-surface-variant tracking-wider">{user.email}</p>
@@ -438,7 +371,7 @@ export default function Users() {
                     </td>
 
                     {/* Role Tag */}
-                    <td className="px-8 py-5">
+                    <td className="px-6 py-3.5">
                       <span className={cn(
                         "px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest border",
                         user.role === 'Super Admin' ? 'bg-primary/10 text-primary border-primary/20' : 
@@ -450,18 +383,29 @@ export default function Users() {
                     </td>
 
                     {/* Permissions tags */}
-                    <td className="px-8 py-5">
-                      <div className="flex flex-wrap gap-2 max-w-sm">
-                        {user.permissions?.map((p, j) => (
-                          <span key={j} className="px-2 py-0.5 rounded bg-surface-container text-on-surface-variant text-[9px] font-bold uppercase tracking-widest border border-outline-variant/30">
-                            {p}
-                          </span>
-                        )) ?? <span className="text-[9px] italic text-outline">-</span>}
+                    <td className="px-6 py-3.5">
+                      <div className="flex items-center gap-1.5 max-w-xs" title={user.permissions?.join(', ')}>
+                        {user.permissions && user.permissions.length > 0 ? (
+                          <>
+                            {user.permissions.slice(0, 2).map((p, j) => (
+                              <span key={j} className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant text-[9px] font-bold uppercase tracking-widest border border-outline-variant/30 shrink-0">
+                                {p}
+                              </span>
+                            ))}
+                            {user.permissions.length > 2 && (
+                              <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[9px] font-bold uppercase tracking-widest shrink-0">
+                                +{user.permissions.length - 2}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-[9px] italic text-outline">-</span>
+                        )}
                       </div>
                     </td>
 
                     {/* Status Badge */}
-                    <td className="px-8 py-5">
+                    <td className="px-6 py-3.5">
                       <div className="flex items-center gap-2">
                         <span className={cn(
                           "w-2 h-2 rounded-full",
@@ -473,25 +417,25 @@ export default function Users() {
                     </td>
 
                     {/* Actions panel */}
-                    <td className="px-8 py-5 text-right">
+                    <td className="px-6 py-3.5 text-right">
                       <div className="flex justify-end gap-1">
                         <button
                           onClick={() => handleOpenUserModal(user)}
-                          className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
+                          className="icon-glow p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
                           title="Modify User Role & Permissions"
                         >
                           <Edit className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => handleResetPassword(user)}
-                          className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
+                          className="icon-glow p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
                           title="Reset Password"
                         >
                           <Key className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => handleDeleteUser(user.id)}
-                          className="p-2 text-on-surface-variant hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
+                          className="icon-glow p-2 text-on-surface-variant hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
                           title="Revoke Access"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -514,7 +458,7 @@ export default function Users() {
         )}
 
         {/* Real-time pagination */}
-        <div className="px-8 py-4 bg-surface-container-low/30 border-t border-outline-variant flex items-center justify-between">
+        <div className="px-6 py-3.5 bg-surface-container-low/30 border-t border-outline-variant flex items-center justify-between">
           <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
             Showing {queriedUsers.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1}-
             {Math.min(currentPage * itemsPerPage, queriedUsers.length)} of {queriedUsers.length} total members
@@ -541,142 +485,6 @@ export default function Users() {
         </div>
       </div>
 
-      {/* Bottom Roles Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-4">
-        <div className="lg:col-span-3 bento-card p-0 overflow-hidden">
-          <div className="p-6 border-b border-outline-variant flex justify-between items-center bg-surface-container-low">
-            <div>
-              <h3 className="text-xl font-bold text-on-surface font-sans">Corporate Authorization Roles</h3>
-              <p className="text-xs text-on-surface-variant tracking-wide mt-0.5">Control template review processes, inspect sign-offs, and administrative rights.</p>
-            </div>
-            <button 
-              onClick={() => handleOpenRoleModal()}
-              className="flex items-center gap-2 text-primary font-bold text-xs uppercase tracking-widest px-4 py-2 hover:bg-primary/5 rounded-lg transition-colors border border-primary/20 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Add Custom Role
-            </button>
-          </div>
-          
-          {loading ? (
-            <div className="p-12 text-center text-xs font-bold text-outline uppercase tracking-widest">
-              Syncing roles configurations...
-            </div>
-          ) : (
-            <div className="divide-y divide-outline-variant">
-              {roles.map((role) => (
-                <div key={role.id} className="p-6 hover:bg-surface-container-low transition-colors group">
-                  <div className="flex justify-between items-start mb-2">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-lg bg-secondary-container/20 text-secondary flex items-center justify-center">
-                        <Shield className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="font-bold text-on-surface group-hover:text-primary transition-colors">{role.name}</h4>
-                        <p className="text-xs text-on-surface-variant line-clamp-1">{role.description}</p>
-                      </div>
-                    </div>
-                    <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button 
-                        onClick={() => handleOpenRoleModal(role)} 
-                        className="p-2 text-on-surface-variant hover:text-primary transition-colors hover:bg-primary/5 rounded-lg cursor-pointer"
-                      >
-                        <Edit className="w-4 h-4" />
-                      </button>
-                      <button 
-                        onClick={() => handleDeleteRole(role.id)} 
-                        className="p-2 text-on-surface-variant hover:text-red-500 transition-colors hover:bg-red-50 rounded-lg cursor-pointer"
-                        title="Delete Role"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2 mt-4">
-                    {role.permissions?.map((p, i) => (
-                      <span key={i} className="px-2 py-0.5 rounded-full bg-surface-container-high text-[9px] font-bold text-on-surface-variant uppercase tracking-wider border border-outline-variant/10">
-                        {p}
-                      </span>
-                    ))}
-                    {(!role.permissions || role.permissions.length === 0) && (
-                      <span className="text-[10px] italic text-outline">No special permissions assigned</span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Role Creation/Edit Modal */}
-      {isRoleModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-surface w-full max-w-2xl rounded-2xl shadow-overlay overflow-hidden animate-in fade-in zoom-in duration-300">
-            <div className="p-6 border-b border-outline-variant flex justify-between items-center bg-surface-container-low">
-              <h3 className="text-xl font-bold text-on-surface">{editingRole ? 'Edit Role Definiton' : 'Create Custom Workspace Role'}</h3>
-              <button onClick={() => setIsRoleModalOpen(false)} className="p-2 text-on-surface-variant hover:text-primary transition-colors cursor-pointer"><X className="w-5 h-5" /></button>
-            </div>
-            <div className="p-8 space-y-6 max-h-[70vh] overflow-y-auto">
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Role Name</label>
-                <input 
-                  type="text" 
-                  value={newRole.name || ''}
-                  onChange={(e) => setNewRole({ ...newRole, name: e.target.value })}
-                  placeholder="e.g. Quality Control Supervisor"
-                  className="w-full px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all text-on-surface"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Role Description</label>
-                <textarea 
-                  rows={2}
-                  value={newRole.description || ''}
-                  onChange={(e) => setNewRole({ ...newRole, description: e.target.value })}
-                  placeholder="Summarize structural credentials or operational access capabilities..."
-                  className="w-full px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all resize-none text-on-surface"
-                />
-              </div>
-              <div className="space-y-4">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Selected Permissions</label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {availablePermissions.map((perm) => (
-                    <button
-                      key={perm}
-                      onClick={() => togglePermission(perm)}
-                      className={cn(
-                        "flex items-center gap-3 p-3 rounded-xl border text-left transition-all group cursor-pointer",
-                        newRole.permissions?.includes(perm) 
-                          ? "bg-primary/5 border-primary text-primary font-bold" 
-                          : "bg-surface border-outline-variant hover:border-primary/50 text-on-surface-variant"
-                      )}
-                    >
-                      <div className={cn(
-                        "w-5 h-5 rounded flex items-center justify-center transition-colors",
-                        newRole.permissions?.includes(perm) ? "bg-primary text-white" : "bg-surface-container-high text-transparent border border-outline-variant"
-                      )}>
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="text-xs font-bold">{perm}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="p-6 bg-surface-container-low border-t border-outline-variant flex justify-end gap-4">
-              <button onClick={() => setIsRoleModalOpen(false)} className="px-6 py-2.5 rounded-xl border border-outline text-xs font-bold uppercase tracking-widest hover:bg-surface-container-high transition-all cursor-pointer">Cancel</button>
-              <button 
-                onClick={handleSaveRole}
-                className="px-8 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-widest shadow-lg hover:brightness-110 transition-all active:scale-95 cursor-pointer"
-              >
-                {editingRole ? 'Update Role' : 'Create Role'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* User Creation / Edit Modal */}
       {isUserModalOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
@@ -698,7 +506,7 @@ export default function Users() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Enterprise Email Address</label>
+                  <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Email Address</label>
                   <input 
                     type="email" 
                     value={newUserEmail}

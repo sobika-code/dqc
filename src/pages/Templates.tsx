@@ -36,6 +36,8 @@ import { projectService } from '@/src/services/projectService';
 import { Template, ChecklistItem, FieldType, Project, WorkflowStatus, TemplateVersion } from '@/src/types';
 import { currentUser } from '@/src/lib/session';
 import { motion, AnimatePresence } from 'framer-motion';
+import { toast } from '@/src/lib/toast';
+import Dropdown from '@/src/components/ui/Dropdown';
 
 type ViewMode = 'list' | 'editor';
 
@@ -47,6 +49,7 @@ export default function Templates() {
   const [editingTemplate, setEditingTemplate] = useState<Partial<Template> | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [projectFilter, setProjectFilter] = useState('');
   const [selectedQuickViewTemplate, setSelectedQuickViewTemplate] = useState<Template | null>(null);
 
   useEffect(() => {
@@ -83,12 +86,16 @@ export default function Templates() {
   const handleDelete = async (id: string, name: string) => {
     if (confirm(`Are you sure you want to delete "${name}"?`)) {
       await templateService.deleteTemplate(id, name);
+      toast.success('Template deleted', `${name} was removed.`);
       fetchData();
     }
   };
 
   const handleSave = async (status: WorkflowStatus = 'Draft') => {
-    if (!editingTemplate?.name) return alert('Template name is required');
+    if (!editingTemplate?.name) {
+      toast.error('Template name is required');
+      return;
+    }
     
     setIsSaving(true);
     try {
@@ -137,11 +144,12 @@ export default function Templates() {
       } else {
         await templateService.createTemplate(data);
       }
-      
+
+      toast.success(status === 'Published' ? 'Template published' : 'Template saved', editingTemplate.name);
       setViewMode('list');
       fetchData();
     } catch (e) {
-      alert('Error saving template');
+      toast.error('Error saving template', 'Please try again.');
     } finally {
       setIsSaving(false);
     }
@@ -184,36 +192,48 @@ export default function Templates() {
   }
 
   if (viewMode === 'list') {
-    const filteredTemplates = templates.filter(t => 
-      t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      t.description?.toLowerCase().includes(searchQuery.toLowerCase())
+    const filteredTemplates = templates.filter(t =>
+      (t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        t.description?.toLowerCase().includes(searchQuery.toLowerCase())) &&
+      (!projectFilter || t.projectId === projectFilter)
     );
 
     return (
       <div className="space-y-8 animate-in fade-in duration-500">
-        <div className="flex justify-between items-end">
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4">
           <div>
-            <h1 className="text-3xl font-black text-on-surface tracking-tighter">Template Library</h1>
-            <p className="text-on-surface-variant font-medium">Standardized inspection protocols for your enterprise</p>
+            <h1 className="text-3xl font-black text-on-surface tracking-tighter">Inspection Templates</h1>
           </div>
-          <button 
+          <button
             onClick={handleCreateNew}
-            className="bg-primary hover:primary-container text-white px-6 py-3 rounded-xl font-bold flex items-center gap-2 transition-all shadow-lg active:scale-95 text-sm uppercase tracking-widest"
+            className="btn-press bg-primary hover:primary-container text-white px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg text-sm uppercase tracking-widest min-h-[48px] shrink-0"
           >
             <PlusIcon className="w-4 h-4" />
             New Template
           </button>
         </div>
 
-        <div className="relative max-w-md">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-on-surface-variant" />
-          <input 
-            type="text" 
-            placeholder="Search templates..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full pl-10 pr-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-primary/20 transition-all text-on-surface"
+        <div className="flex flex-col sm:flex-row gap-4">
+          <div className="relative max-w-md flex-1">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-on-surface-variant" />
+            <input
+              type="text"
+              placeholder="Search templates..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-primary/20 transition-all text-on-surface"
+            />
+          </div>
+          <Dropdown
+            value={projectFilter}
+            onChange={setProjectFilter}
+            icon={Filter}
+            className="sm:w-64"
+            options={[
+              { value: '', label: 'All Projects' },
+              ...projects.map((p) => ({ value: p.id, label: `${p.division} — ${p.name}` })),
+            ]}
           />
         </div>
 
@@ -235,7 +255,7 @@ export default function Templates() {
                 <div className="flex gap-2">
                   <button 
                     onClick={(e) => { e.stopPropagation(); handleEdit(t); }}
-                    className="p-2 hover:bg-surface-container rounded-lg text-on-surface-variant transition-colors"
+                    className="icon-glow p-2 hover:bg-surface-container rounded-lg text-on-surface-variant transition-colors"
                   >
                     <Edit className="w-4 h-4" />
                   </button>

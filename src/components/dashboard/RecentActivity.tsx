@@ -6,21 +6,22 @@ import { cn } from '@/src/lib/utils';
 
 interface RecentActivityProps {
   onViewAll?: () => void;
+  projectId?: string;
 }
 
-export default function RecentActivity({ onViewAll }: RecentActivityProps) {
+export default function RecentActivity({ onViewAll, projectId }: RecentActivityProps) {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchActivities = async () => {
       setLoading(true);
-      const { activities: data } = await activityService.getRecentActivities(8);
+      const { activities: data } = await activityService.getRecentActivities(8, 0, projectId);
       setActivities(data);
       setLoading(false);
     };
     fetchActivities();
-  }, []);
+  }, [projectId]);
 
   const getActionIcon = (action: string) => {
     switch (action) {

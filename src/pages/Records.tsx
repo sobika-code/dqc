@@ -20,6 +20,7 @@ import { cn } from '@/src/lib/utils';
 import { recordService } from '@/src/services/recordService';
 import { ChecklistRecord } from '@/src/types';
 import { motion, AnimatePresence } from 'framer-motion';
+import DocumentHeader from '@/src/components/ui/DocumentHeader';
 
 export default function Records() {
   const [records, setRecords] = useState<ChecklistRecord[]>([]);
@@ -58,13 +59,13 @@ export default function Records() {
 
   return (
     <div className="space-y-8 animate-in fade-in duration-500 pb-20">
-      <div className="flex justify-between items-end">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4">
         <div>
-          <h1 className="text-3xl font-black text-on-surface tracking-tighter">Compliance Ledger</h1>
+          <h1 className="text-3xl font-black text-on-surface tracking-tighter">Inspection Records</h1>
           <p className="text-on-surface-variant font-medium">Immutable audit trail of all approved inspections</p>
         </div>
-        <button 
-          className="bg-primary hover:brightness-110 text-white px-6 py-3 rounded-xl font-bold flex items-center gap-2 transition-all shadow-lg active:scale-95 text-xs uppercase tracking-widest"
+        <button
+          className="btn-press bg-primary hover:brightness-110 text-white px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg text-xs uppercase tracking-widest min-h-[48px] shrink-0"
         >
           <Download className="w-4 h-4" />
           Export Ledger (CSV)
@@ -165,11 +166,18 @@ export default function Records() {
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.95 }}
-                className="bento-card bg-surface shadow-overlay border-primary/20 sticky top-4"
+                className="bento-card bg-surface shadow-overlay border-primary/20 sticky top-4 space-y-6"
               >
-                <div className="flex justify-between items-center mb-8 pb-4 border-b border-outline-variant">
+                <DocumentHeader
+                  compact
+                  title={selectedRecord.templateName}
+                  docNo={selectedRecord.id.slice(0, 10).toUpperCase()}
+                  revInfo={new Date(selectedRecord.createdAt).toLocaleDateString()}
+                />
+
+                <div className="flex justify-between items-center pb-4 border-b border-outline-variant">
                   <h3 className="text-xl font-black tracking-tight">Record Details</h3>
-                  <button className="p-2 hover:bg-surface-container rounded-full"><ExternalLink className="w-4 h-4 text-primary" /></button>
+                  <button className="icon-glow p-2 hover:bg-surface-container rounded-full"><ExternalLink className="w-4 h-4 text-primary" /></button>
                 </div>
 
                 <div className="space-y-6">

@@ -1,10 +1,11 @@
 import { localDb } from '../lib/localDb';
 import { currentUser } from '../lib/session';
 import { User, Role } from '../types';
-import { ROLES } from '../constants';
+import { ROLES, USERS } from '../constants';
 
 const USERS_COLLECTION = 'users';
 const ROLES_COLLECTION = 'roles';
+const DEMO_USERS_SEEDED_KEY = 'qc_automate_demo_users_seeded';
 
 export const userService = {
   /**
@@ -19,10 +20,22 @@ export const userService = {
   },
 
   /**
-   * Retrieves all users in the workspace directory.
+   * Retrieves all users in the workspace directory. Seeds a handful of named
+   * demo team members (once) so the directory isn't just the lone Super Admin.
    */
   async getUsers(): Promise<User[]> {
-    return localDb.readCollection<User>(USERS_COLLECTION);
+    let users = localDb.readCollection<User>(USERS_COLLECTION);
+
+    if (!localStorage.getItem(DEMO_USERS_SEEDED_KEY)) {
+      localStorage.setItem(DEMO_USERS_SEEDED_KEY, '1');
+      const toAdd = USERS.filter(d => !users.some(u => u.id === d.id));
+      if (toAdd.length > 0) {
+        users = [...users, ...toAdd];
+        localDb.writeCollection(USERS_COLLECTION, users);
+      }
+    }
+
+    return users;
   },
 
   /**

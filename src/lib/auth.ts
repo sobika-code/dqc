@@ -44,7 +44,7 @@ export const authService = {
       id: userId,
       name: name.trim(),
       email: email.trim(),
-      avatar: `https://api.dicebear.com/7.x/adventurer/svg?seed=${encodeURIComponent(name.trim())}`,
+      avatar: '',
       role: 'Super Admin',
       status: 'Active',
       permissions: ['Billing', 'Security', 'User Management', 'Roles', 'System Settings', 'Analytics', 'Projects', 'Templates', 'User View'],
@@ -63,19 +63,40 @@ export const authService = {
   },
 
   async login(email: string, password: string): Promise<{ success: boolean; error?: string }> {
-    // Password value is not checked for now — any password is accepted as
-    // long as the email matches a known account.
+    // Password value is not checked — any password is accepted. Any email is
+    // also accepted: unrecognized emails are auto-provisioned as a new user
+    // on the spot rather than rejected, so sign-in never gets blocked.
+    const normalizedEmail = email.trim().toLowerCase();
     const credentials = localDb.readCollection<Credential>(CREDENTIALS_COLLECTION);
-    const match = credentials.find(c => c.email === email.trim().toLowerCase());
-    if (!match) {
-      return { success: false, error: 'No account found with that email.' };
-    }
+    let match = credentials.find(c => c.email === normalizedEmail);
 
     const users = localDb.readCollection<User>(USERS_COLLECTION);
-    const profile = users.find(u => u.id === match.userId);
-    if (!profile) {
-      return { success: false, error: 'Account profile not found. Contact your administrator.' };
+    let profile = match ? users.find(u => u.id === match!.userId) : undefined;
+
+    if (!match || !profile) {
+      const userId = localDb.generateId('user');
+      const displayName = normalizedEmail.split('@')[0]
+        .replace(/[._]+/g, ' ')
+        .replace(/\b\w/g, c => c.toUpperCase());
+
+      profile = {
+        id: userId,
+        name: displayName || 'New User',
+        email: normalizedEmail,
+        avatar: '',
+        role: 'QC Inspector',
+        status: 'Active',
+        permissions: ['View Projects', 'Edit Own Work'],
+      };
+      users.push(profile);
+      localDb.writeCollection(USERS_COLLECTION, users);
+
+      match = { userId, email: normalizedEmail, password };
+      const nextCredentials = credentials.filter(c => c.userId !== userId);
+      nextCredentials.push(match);
+      localDb.writeCollection(CREDENTIALS_COLLECTION, nextCredentials);
     }
+
     if (profile.status === 'Suspended') {
       return { success: false, error: 'This account has been suspended.' };
     }

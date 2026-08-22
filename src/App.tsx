@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import Layout from './components/layout/Layout';
 import Dashboard from './pages/Dashboard';
 import Templates from './pages/Templates';
@@ -16,14 +17,11 @@ import Records from './pages/Records';
 import Login from './pages/Login';
 import { PageType } from './types';
 import { isAuthenticated, onSessionChanged } from './lib/session';
+import { UiStateProvider } from './lib/uiState';
+import Toaster from './components/ui/Toaster';
 
-export default function App() {
+function AppShell() {
   const [currentPage, setCurrentPage] = useState<PageType>('Dashboard');
-  const [authed, setAuthed] = useState(() => isAuthenticated());
-
-  useEffect(() => {
-    return onSessionChanged(() => setAuthed(isAuthenticated()));
-  }, []);
 
   const renderPage = () => {
     switch (currentPage) {
@@ -32,7 +30,7 @@ export default function App() {
       case 'Templates':
         return <Templates />;
       case 'Projects':
-        return <Projects />;
+        return <Projects onPageChange={setCurrentPage} />;
       case 'Users':
         return <Users />;
       case 'Settings':
@@ -48,13 +46,34 @@ export default function App() {
     }
   };
 
-  if (!authed) {
-    return <Login />;
-  }
-
   return (
     <Layout currentPage={currentPage} onPageChange={setCurrentPage}>
-      {renderPage()}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={currentPage}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -8 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
+        >
+          {renderPage()}
+        </motion.div>
+      </AnimatePresence>
     </Layout>
+  );
+}
+
+export default function App() {
+  const [authed, setAuthed] = useState(() => isAuthenticated());
+
+  useEffect(() => {
+    return onSessionChanged(() => setAuthed(isAuthenticated()));
+  }, []);
+
+  return (
+    <UiStateProvider>
+      {authed ? <AppShell /> : <Login />}
+      <Toaster />
+    </UiStateProvider>
   );
 }
