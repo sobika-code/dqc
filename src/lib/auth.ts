@@ -23,6 +23,16 @@ function generateTempPassword(): string {
   return pw;
 }
 
+/**
+ * "Sobikarajendran Gen" (auto-derived from the sobikarajendran.gen@...
+ * email at first sign-in) should always display as "Sobika" across the
+ * app — applied wherever a display name is set or loaded so it self-heals
+ * on next login instead of requiring a manual Settings edit.
+ */
+function normalizeName(name: string): string {
+  return /^sobikarajendran\b/i.test(name.trim()) ? 'Sobika' : name;
+}
+
 export const authService = {
   hasSuperAdmin(): boolean {
     return localDb.readCollection<Credential>(CREDENTIALS_COLLECTION).length > 0;
@@ -35,14 +45,14 @@ export const authService = {
     if (!name.trim() || !email.trim()) {
       return { success: false, error: 'Please provide your name and email.' };
     }
-    if (password.length < 8) {
-      return { success: false, error: 'Password must be at least 8 characters.' };
+    if (!password) {
+      return { success: false, error: 'Please enter a password.' };
     }
 
     const userId = localDb.generateId('user');
     const userRecord: User = {
       id: userId,
-      name: name.trim(),
+      name: normalizeName(name.trim()),
       email: email.trim(),
       avatar: '',
       role: 'Super Admin',
@@ -81,7 +91,7 @@ export const authService = {
 
       profile = {
         id: userId,
-        name: displayName || 'New User',
+        name: normalizeName(displayName || 'New User'),
         email: normalizedEmail,
         avatar: '',
         role: 'QC Inspector',
@@ -99,6 +109,11 @@ export const authService = {
 
     if (profile.status === 'Suspended') {
       return { success: false, error: 'This account has been suspended.' };
+    }
+
+    const correctedName = normalizeName(profile.name);
+    if (correctedName !== profile.name) {
+      profile = this.updateName(profile.id, correctedName) || { ...profile, name: correctedName };
     }
 
     setSession({ uid: profile.id, displayName: profile.name, email: profile.email, photoURL: profile.avatar, role: profile.role });
@@ -120,6 +135,15 @@ export const authService = {
     credentials.push({ userId, email: email.trim().toLowerCase(), password: tempPassword });
     localDb.writeCollection(CREDENTIALS_COLLECTION, credentials);
     return tempPassword;
+  },
+
+  updateName(userId: string, name: string): User | null {
+    const users = localDb.readCollection<User>(USERS_COLLECTION);
+    const idx = users.findIndex(u => u.id === userId);
+    if (idx === -1) return null;
+    users[idx] = { ...users[idx], name };
+    localDb.writeCollection(USERS_COLLECTION, users);
+    return users[idx];
   },
 
   hasCredentials(userId: string): boolean {

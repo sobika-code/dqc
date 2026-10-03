@@ -2,15 +2,16 @@ import React, { useState, useEffect, useRef } from 'react';
 import {
   Bell, HelpCircle, X, Check, Sun, Moon, Menu, Search,
   ChevronRight, ChevronDown, Settings as SettingsIcon, LogOut,
-  Briefcase, FileText, ClipboardList
+  Briefcase, FileText, ClipboardList, PackageSearch
 } from 'lucide-react';
-import { PageType, Notification, Project, Template, Checklist } from '@/src/types';
-import { currentUser } from '@/src/lib/session';
+import { PageType, Notification, Project, Template, Checklist, IQCInspection } from '@/src/types';
+import { useCurrentUser } from '@/src/lib/session';
 import { cn } from '@/src/lib/utils';
 import { notificationService } from '@/src/services/notificationService';
 import { projectService } from '@/src/services/projectService';
 import { templateService } from '@/src/services/templateService';
 import { checklistService } from '@/src/services/checklistService';
+import { iqcService } from '@/src/services/iqcService';
 import { authService } from '@/src/lib/auth';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getSavedMode, getSavedPalette, applyTheme } from '@/src/lib/theme';
@@ -31,12 +32,16 @@ const PAGE_LABELS: Record<PageType, string> = {
   Users: 'Users & Roles',
   Settings: 'Settings',
   Activity: 'Activity Log',
+  IQCCreate: 'IQC — Create Inspection',
+  IQCActive: 'IQC — Active Inspections',
+  IQCPendingReview: 'IQC — Pending Review',
+  IQCRecords: 'IQC — Completed Records',
 };
 
 type SearchResult = { id: string; label: string; sublabel: string; page: PageType; icon: any };
 
 export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
-  const user = currentUser;
+  const user = useCurrentUser();
   const { toggleMobileNav, breadcrumbExtra } = useUiState();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -45,7 +50,7 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchIndex, setSearchIndex] = useState<{ projects: Project[]; templates: Template[]; checklists: Checklist[] } | null>(null);
+  const [searchIndex, setSearchIndex] = useState<{ projects: Project[]; templates: Template[]; checklists: Checklist[]; iqc: IQCInspection[] } | null>(null);
   const searchLoadedRef = useRef(false);
 
   useEffect(() => {
@@ -93,12 +98,13 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
   const ensureSearchIndex = async () => {
     if (searchLoadedRef.current) return;
     searchLoadedRef.current = true;
-    const [projects, templates, checklists] = await Promise.all([
+    const [projects, templates, checklists, iqc] = await Promise.all([
       projectService.getProjects(),
       templateService.getTemplates(),
       checklistService.getChecklists(),
+      iqcService.getIQCInspections(),
     ]);
-    setSearchIndex({ projects, templates, checklists });
+    setSearchIndex({ projects, templates, checklists, iqc });
   };
 
   const results: SearchResult[] = React.useMemo(() => {
@@ -114,6 +120,12 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
     searchIndex.checklists.filter(c => c.name.toLowerCase().includes(q))
       .slice(0, 4)
       .forEach(c => out.push({ id: c.id, label: c.name, sublabel: c.status, page: 'Checklists', icon: ClipboardList }));
+    searchIndex.iqc.filter(i => i.name.toLowerCase().includes(q) || i.inspectionCode.toLowerCase().includes(q))
+      .slice(0, 4)
+      .forEach(i => out.push({
+        id: i.id, label: `${i.inspectionCode} — ${i.projectName}`, sublabel: i.status, icon: PackageSearch,
+        page: i.status === 'Draft' ? 'IQCActive' : i.status === 'Submitted' || i.status === 'Review' ? 'IQCPendingReview' : 'IQCRecords',
+      }));
     return out.slice(0, 8);
   }, [searchQuery, searchIndex]);
 

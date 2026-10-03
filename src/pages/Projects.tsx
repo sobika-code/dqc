@@ -93,7 +93,10 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
         description: template.description,
         items: template.items,
         status: 'Draft',
-        assignedTo: currentUser.displayName || 'Inspector'
+        assignedTo: currentUser.displayName || 'Inspector',
+        docNo: template.docNo,
+        revision: template.revision,
+        templateName: template.name,
       });
       setIsTemplateModalOpen(false);
       toast.success('Inspection started', `${template.name} launched for ${selectedProject.name}.`);
@@ -470,7 +473,14 @@ export default function Projects({ onPageChange }: { onPageChange?: (page: any) 
                   >
                     <div className="flex justify-between items-center">
                       <div>
-                        <h4 className="text-lg font-bold text-on-surface group-hover:text-primary transition-colors">{t.name}</h4>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-lg font-bold text-on-surface group-hover:text-primary transition-colors">{t.name}</h4>
+                          {t.revision && (
+                            <span className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant bg-surface-container-low border border-outline-variant px-2 py-0.5 rounded-full shrink-0">
+                              {t.revision}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-xs text-on-surface-variant mt-1 font-medium italic">{t.category}</p>
                       </div>
                       <ChevronRight className="w-5 h-5 text-outline group-hover:translate-x-1 transition-transform" />

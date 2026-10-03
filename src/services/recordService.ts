@@ -28,12 +28,20 @@ export const recordService = {
       templateId: checklist.templateId,
       projectId: checklist.projectId,
       projectName: checklist.projectName,
-      templateName: checklist.name,
+      templateName: checklist.templateName || checklist.name,
       completedBy: checklist.assignedTo,
       completedById: (checklist as any).assignedToId || checklist.createdBy,
       approvedBy: currentUser.uid,
       items: checklist.items,
-      createdAt: now
+      createdAt: now,
+      inspectionCode: checklist.inspectionCode,
+      docNo: checklist.docNo,
+      revision: checklist.revision,
+      productName: checklist.productName,
+      productId: checklist.productId,
+      inspectionDate: checklist.inspectionDate,
+      approvedByName: checklist.reviewedByName,
+      approvedAt: checklist.reviewedAt,
     };
 
     records.push(newRecord);

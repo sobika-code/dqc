@@ -28,10 +28,14 @@ export default function Records() {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRecord, setSelectedRecord] = useState<ChecklistRecord | null>(null);
 
-  const selectedPassedCount = selectedRecord
-    ? selectedRecord.items.filter(item => item.value === 'Pass' || item.value === true || String(item.value).toLowerCase() === 'pass').length
-    : 0;
-  const selectedTotalCount = selectedRecord ? selectedRecord.items.length : 0;
+  // Section/Main-Item rows are structural (never fillable) and must be
+  // excluded from pass/fail counts and the item list — only leaf
+  // checkpoints represent an actual inspection result.
+  const selectedLeafItems = selectedRecord
+    ? (selectedRecord.items || []).filter(item => !item.kind || item.kind === 'SubCheckpoint')
+    : [];
+  const selectedPassedCount = selectedLeafItems.filter(item => item.value === 'Pass' || item.value === 'Yes' || item.value === true || String(item.value).toLowerCase() === 'pass').length;
+  const selectedTotalCount = selectedLeafItems.length;
 
   useEffect(() => {
     fetchRecords();
@@ -171,8 +175,8 @@ export default function Records() {
                 <DocumentHeader
                   compact
                   title={selectedRecord.templateName}
-                  docNo={selectedRecord.id.slice(0, 10).toUpperCase()}
-                  revInfo={new Date(selectedRecord.createdAt).toLocaleDateString()}
+                  docNo={selectedRecord.docNo}
+                  revInfo={`${selectedRecord.revision || '—'} / ${new Date(selectedRecord.createdAt).toLocaleDateString()}`}
                 />
 
                 <div className="flex justify-between items-center pb-4 border-b border-outline-variant">
@@ -182,14 +186,32 @@ export default function Records() {
 
                 <div className="space-y-6">
                   <div className="p-4 rounded-xl bg-surface-container-low border border-outline-variant">
-                    <p className="text-[10px] font-black text-on-surface-variant uppercase tracking-widest mb-2">Hash Identification</p>
-                    <code className="text-[10px] break-all font-mono text-primary font-bold">{selectedRecord.id.toUpperCase()}</code>
+                    <p className="text-[10px] font-black text-on-surface-variant uppercase tracking-widest mb-2">Inspection ID</p>
+                    <code className="text-[10px] break-all font-mono text-primary font-bold">
+                      {selectedRecord.inspectionCode || selectedRecord.id.slice(0, 10).toUpperCase()}
+                    </code>
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
                     <div className="space-y-1">
+                      <p className="text-[10px] font-bold text-outline uppercase tracking-widest">Product</p>
+                      <p className="text-sm font-black text-on-surface">{selectedRecord.productName || '—'}</p>
+                    </div>
+                    <div className="space-y-1 text-right">
+                      <p className="text-[10px] font-bold text-outline uppercase tracking-widest">Product ID</p>
+                      <p className="text-sm font-black text-on-surface">{selectedRecord.productId || '—'}</p>
+                    </div>
+                    <div className="space-y-1">
+                      <p className="text-[10px] font-bold text-outline uppercase tracking-widest">Inspection Date</p>
+                      <p className="text-sm font-black text-on-surface">{selectedRecord.inspectionDate || '—'}</p>
+                    </div>
+                    <div className="space-y-1 text-right">
+                      <p className="text-[10px] font-bold text-outline uppercase tracking-widest">Inspector</p>
+                      <p className="text-sm font-black text-on-surface">{selectedRecord.completedBy}</p>
+                    </div>
+                    <div className="space-y-1">
                       <p className="text-[10px] font-bold text-outline uppercase tracking-widest">Approved By</p>
-                      <p className="text-sm font-black text-on-surface">Compliance Officer</p>
+                      <p className="text-sm font-black text-on-surface">{selectedRecord.approvedByName || '—'}</p>
                     </div>
                     <div className="space-y-1 text-right">
                       <p className="text-[10px] font-bold text-outline uppercase tracking-widest">Items Verified</p>
@@ -207,9 +229,9 @@ export default function Records() {
                       </div>
                     </div>
                     <div className="space-y-3 max-h-[300px] overflow-y-auto pr-2">
-                      {selectedRecord.items.map((item, i) => {
-                        const isPass = item.value === 'Pass' || item.value === true || String(item.value).toLowerCase() === 'pass';
-                        const isFail = item.value === 'Fail' || String(item.value).toLowerCase() === 'fail';
+                      {selectedLeafItems.map((item, i) => {
+                        const isPass = item.value === 'Pass' || item.value === 'Yes' || item.value === true || String(item.value).toLowerCase() === 'pass';
+                        const isFail = item.value === 'Fail' || item.value === 'No' || String(item.value).toLowerCase() === 'fail';
 
                         return (
                           <div key={i} className="flex gap-3 text-xs">

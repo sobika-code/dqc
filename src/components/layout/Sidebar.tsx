@@ -7,12 +7,18 @@ import {
   LayoutDashboard,
   ShieldCheck,
   ClipboardCheck,
+  ClipboardList,
+  PackageSearch,
+  PlusCircle,
+  Activity,
+  Clock,
+  Archive,
   LogOut,
   ChevronLeft
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { PageType } from '@/src/types';
-import { currentUser } from '@/src/lib/session';
+import { useCurrentUser } from '@/src/lib/session';
 import { authService } from '@/src/lib/auth';
 import { useUiState } from '@/src/lib/uiState';
 import Avatar from '@/src/components/ui/Avatar';
@@ -22,17 +28,67 @@ interface SidebarProps {
   onPageChange: (page: PageType) => void;
 }
 
-const navItems: { label: string; icon: any; page: PageType }[] = [
+const topNavItems: { label: string; icon: any; page: PageType }[] = [
   { label: 'Home', icon: LayoutDashboard, page: 'Dashboard' },
   { label: 'Inspection Templates', icon: FileText, page: 'Templates' },
+  { label: 'Active Inspections', icon: ClipboardList, page: 'Checklists' },
   { label: 'Inspection Records', icon: ShieldCheck, page: 'Records' },
+];
+
+// IQC is a separate module from IPQC above — its own sidebar tree, not a
+// single flat link, so each route lands directly in the right mode/filter.
+const iqcNavItems: { label: string; icon: any; page: PageType }[] = [
+  { label: 'Create Inspection', icon: PlusCircle, page: 'IQCCreate' },
+  { label: 'Active Inspections', icon: Activity, page: 'IQCActive' },
+  { label: 'Pending Review', icon: Clock, page: 'IQCPendingReview' },
+  { label: 'Completed Records', icon: Archive, page: 'IQCRecords' },
+];
+
+const IQC_PAGES: PageType[] = iqcNavItems.map(i => i.page);
+
+const bottomNavItems: { label: string; icon: any; page: PageType }[] = [
   { label: 'Projects', icon: Briefcase, page: 'Projects' },
   { label: 'Users & Roles', icon: Users, page: 'Users' },
   { label: 'Settings', icon: Settings, page: 'Settings' },
 ];
 
+function NavButton({ item, active, collapsed, compact, onClick }: {
+  key?: string;
+  item: { label: string; icon: any; page: PageType };
+  active: boolean;
+  collapsed: boolean;
+  compact?: boolean;
+  onClick: (page: PageType) => void;
+}) {
+  return (
+    <button
+      onClick={() => onClick(item.page)}
+      title={collapsed ? item.label : undefined}
+      className={cn(
+        "flex items-center gap-3 rounded-xl transition-all duration-200 group relative",
+        compact ? "px-3 py-2 min-h-[40px]" : "px-3 py-2.5 min-h-[48px]",
+        collapsed && "justify-center px-0",
+        active
+          ? "text-primary font-semibold bg-primary/10"
+          : "text-on-surface-variant hover:text-primary hover:bg-surface-container-low"
+      )}
+    >
+      {active && !collapsed && (
+        <span className="absolute left-0 w-1 h-5 bg-primary rounded-full" />
+      )}
+      <span className={cn(
+        compact ? "icon-badge w-7 h-7" : "icon-badge w-9 h-9",
+        active ? "bg-primary text-white" : "bg-transparent text-on-surface-variant group-hover:bg-primary/10 group-hover:text-primary"
+      )}>
+        <item.icon className={compact ? "w-4 h-4" : "w-[18px] h-[18px]"} />
+      </span>
+      {!collapsed && <span className={compact ? "text-xs" : "text-sm"}>{item.label}</span>}
+    </button>
+  );
+}
+
 export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
-  const user = currentUser;
+  const user = useCurrentUser();
   const { collapsed, toggleCollapsed, mobileNavOpen, closeMobileNav } = useUiState();
 
   const handleNavigate = (page: PageType) => {
@@ -72,31 +128,35 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
         )}
       </div>
 
-      <nav className="flex-1 flex flex-col gap-1">
-        {navItems.map((item) => (
-          <button
-            key={item.page}
-            onClick={() => handleNavigate(item.page)}
-            title={collapsed ? item.label : undefined}
-            className={cn(
-              "flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all duration-200 group relative min-h-[48px]",
-              collapsed && "justify-center px-0",
-              currentPage === item.page
-                ? "text-primary font-semibold bg-primary/10"
-                : "text-on-surface-variant hover:text-primary hover:bg-surface-container-low"
-            )}
-          >
-            {currentPage === item.page && !collapsed && (
-              <span className="absolute left-0 w-1 h-5 bg-primary rounded-full" />
-            )}
-            <span className={cn(
-              "icon-badge w-9 h-9",
-              currentPage === item.page ? "bg-primary text-white" : "bg-transparent text-on-surface-variant group-hover:bg-primary/10 group-hover:text-primary"
-            )}>
-              <item.icon className="w-[18px] h-[18px]" />
-            </span>
-            {!collapsed && <span className="text-sm">{item.label}</span>}
-          </button>
+      <nav className="flex-1 flex flex-col gap-1 overflow-y-auto">
+        {topNavItems.map((item) => (
+          <NavButton key={item.page} item={item} active={currentPage === item.page} collapsed={collapsed} onClick={handleNavigate} />
+        ))}
+
+        {collapsed ? (
+          <NavButton
+            item={{ label: 'IQC Inspections', icon: PackageSearch, page: 'IQCActive' }}
+            active={IQC_PAGES.includes(currentPage)}
+            collapsed={collapsed}
+            onClick={handleNavigate}
+          />
+        ) : (
+          <div className="mt-3 mb-1">
+            <p className="px-3 mb-1.5 text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
+              <PackageSearch className="w-3.5 h-3.5" /> IQC
+            </p>
+            <div className="flex flex-col gap-1 pl-3 border-l-2 border-outline-variant/40 ml-[22px]">
+              {iqcNavItems.map((item) => (
+                <NavButton key={item.page} item={item} active={currentPage === item.page} collapsed={false} compact onClick={handleNavigate} />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {topNavItems.length > 0 && <div className="h-px bg-outline-variant my-2" />}
+
+        {bottomNavItems.map((item) => (
+          <NavButton key={item.page} item={item} active={currentPage === item.page} collapsed={collapsed} onClick={handleNavigate} />
         ))}
       </nav>
 

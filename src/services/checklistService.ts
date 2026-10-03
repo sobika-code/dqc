@@ -4,6 +4,7 @@ import { Checklist, WorkflowStatus } from '../types';
 import { activityService } from './activityService';
 import { notificationService } from './notificationService';
 import { recordService } from './recordService';
+import { generateInspectionCode, extractTemplateCode } from '../lib/versioning';
 
 const COLLECTION_NAME = 'checklists';
 
@@ -29,9 +30,14 @@ export const checklistService = {
     const checklists = localDb.readCollection<Checklist>(COLLECTION_NAME);
 
     const now = new Date().toISOString();
+    const year = new Date(now).getFullYear();
+    const code = extractTemplateCode(checklist.templateName || checklist.name);
+    const sameYearCount = checklists.filter(c => c.inspectionCode?.startsWith(`${code}-${year}-`)).length;
+
     const newChecklist: Checklist & { assignedToId?: string } = {
       ...checklist,
       id: localDb.generateId('chk'),
+      inspectionCode: generateInspectionCode(checklist.templateName || checklist.name, sameYearCount),
       assignedToId: checklist.assignedToId || currentUser.uid,
       createdBy: currentUser.uid,
       createdAt: now,
@@ -88,12 +94,23 @@ export const checklistService = {
       timestamp: now
     };
 
-    checklists[index] = {
+    // Reviewer identity + decision time are captured automatically from the
+    // logged-in user — never editable input — so the record can't be spoofed.
+    const isReviewDecision = status === 'Approved' || status === 'Rejected';
+
+    const updatedChecklist: Checklist = {
       ...checklists[index],
       status,
       updatedAt: now,
-      history: [...(checklist.history || []), newHistoryItem]
+      history: [...(checklist.history || []), newHistoryItem],
+      ...(isReviewDecision ? {
+        reviewedBy: currentUser.uid,
+        reviewedByName: currentUser.displayName || undefined,
+        reviewedAt: now,
+      } : {}),
     };
+
+    checklists[index] = updatedChecklist;
     localDb.writeCollection(COLLECTION_NAME, checklists);
 
     await activityService.logActivity({
@@ -104,7 +121,7 @@ export const checklistService = {
     });
 
     if (status === 'Approved') {
-      await recordService.createRecordFromChecklist(checklist);
+      await recordService.createRecordFromChecklist(updatedChecklist);
     }
 
     if (status === 'Submitted') {

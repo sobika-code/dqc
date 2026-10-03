@@ -20,7 +20,7 @@ export const templateService = {
     return templates.find(t => t.id === id) || null;
   },
 
-  async createTemplate(template: Omit<Template, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'versions'>) {
+  async createTemplate(template: Omit<Template, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'>) {
     const templates = localDb.readCollection<Template>(COLLECTION_NAME);
 
     const now = new Date().toISOString();
@@ -30,7 +30,10 @@ export const templateService = {
       createdBy: currentUser.uid,
       createdAt: now,
       updatedAt: now,
-      versions: [{
+      // A new revision created from a published template arrives with its
+      // full lineage already in `versions` (inherited draft) — only a
+      // genuinely brand-new template needs the "Initial creation" seed.
+      versions: template.versions && template.versions.length > 0 ? template.versions : [{
         id: 'v1',
         version: '1.0',
         date: now,

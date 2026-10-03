@@ -15,7 +15,8 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
-import { currentUser } from '@/src/lib/session';
+import { currentUser, setSession, useCurrentUser } from '@/src/lib/session';
+import { authService } from '@/src/lib/auth';
 import { getSavedPalette, getSavedMode, applyTheme, PALETTES } from '../lib/theme';
 import Avatar from '@/src/components/ui/Avatar';
 
@@ -23,7 +24,9 @@ export default function Settings() {
   const [currentPalette, setCurrentPalette] = React.useState(getSavedPalette());
   const [currentMode, setCurrentMode] = React.useState(getSavedMode());
   const [isSaved, setIsSaved] = React.useState(false);
-  const user = currentUser;
+  const user = useCurrentUser();
+  const [firstName, setFirstName] = React.useState(user?.displayName?.split(' ')[0] || 'Alex');
+  const [lastName, setLastName] = React.useState(user?.displayName?.split(' ').slice(1).join(' ') || 'Rivera');
 
   React.useEffect(() => {
     const handleThemeChange = (e: Event) => {
@@ -61,13 +64,16 @@ export default function Settings() {
   };
 
   const handleSaveChanges = () => {
+    const name = `${firstName} ${lastName}`.trim();
+    if (user?.uid && name) {
+      authService.updateName(user.uid, name);
+      setSession({ ...currentUser, displayName: name });
+    }
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2500);
   };
 
-  const displayName = user?.displayName || 'Alex Rivera';
-  const firstName = displayName.split(' ')[0] || 'Alex';
-  const lastName = displayName.split(' ').slice(1).join(' ') || 'Rivera';
+  const displayName = firstName ? `${firstName} ${lastName}`.trim() : (user?.displayName || 'Alex Rivera');
   const email = user?.email || 'alex.rivera@enterprise-suite.com';
 
   return (
@@ -98,18 +104,20 @@ export default function Settings() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="space-y-2">
                     <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">First Name</label>
-                    <input 
-                      type="text" 
-                      defaultValue={firstName} 
-                      className="w-full px-4 py-2.5 bg-surface border border-outline-variant rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary/10 focus:border-primary outline-none transition-all" 
+                    <input
+                      type="text"
+                      value={firstName}
+                      onChange={(e) => setFirstName(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-surface border border-outline-variant rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary/10 focus:border-primary outline-none transition-all"
                     />
                   </div>
                   <div className="space-y-2">
                     <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Last Name</label>
-                    <input 
-                      type="text" 
-                      defaultValue={lastName} 
-                      className="w-full px-4 py-2.5 bg-surface border border-outline-variant rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary/10 focus:border-primary outline-none transition-all" 
+                    <input
+                      type="text"
+                      value={lastName}
+                      onChange={(e) => setLastName(e.target.value)}
+                      className="w-full px-4 py-2.5 bg-surface border border-outline-variant rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary/10 focus:border-primary outline-none transition-all"
                     />
                   </div>
                 </div>
