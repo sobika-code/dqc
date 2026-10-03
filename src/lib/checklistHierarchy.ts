@@ -104,6 +104,54 @@ export function remarksRequired(item: ChecklistItem): boolean {
   return !!item.requireRemarksOnFail && isFailValue(item);
 }
 
+/**
+ * The real IQC Log was filled in by hand over years, so the same inspection
+ * check shows up written a dozen different ways — "visual inspection",
+ * "Visual inspection/dimension", a numbered "1. Visual inspection\n2.
+ * Function test", "FUNCTIONAL TEST/VISUAL INSPECTION", "power ON test", etc.
+ * `checkType` is deliberately free text (see CHECK_TYPE_SUGGESTIONS in
+ * Templates.tsx) rather than a closed enum, so none of that real wording is
+ * ever rejected — these helpers just split and recognize it for display,
+ * without discarding anything that doesn't match a known category.
+ */
+const CHECK_TYPE_CANONICAL: { pattern: RegExp; label: string }[] = [
+  { pattern: /visual/i, label: 'Visual Inspection' },
+  { pattern: /dimension/i, label: 'Dimensional Inspection' },
+  { pattern: /function/i, label: 'Functional Inspection' },
+  { pattern: /power[\s-]*on/i, label: 'Power ON Test' },
+];
+
+/** Splits a combined description on real-world separators: slashes, commas, "+"/"&", newlines, and leading "1." / "2)" list numbering. */
+function splitCheckTypeFragments(raw: string): string[] {
+  return raw
+    .split(/\r?\n|[\/,+&]/)
+    .map(s => s.replace(/^\s*\(?\d+[\.\)]\s*/, '').trim())
+    .filter(Boolean);
+}
+
+/** Maps one fragment to its canonical label when recognized; an unrecognized fragment is preserved verbatim rather than dropped. */
+function normalizeCheckTypeFragment(fragment: string): string {
+  const match = CHECK_TYPE_CANONICAL.find(c => c.pattern.test(fragment));
+  return match ? match.label : fragment;
+}
+
+/**
+ * Parses a (possibly messy, possibly combined) checkType string into a
+ * deduplicated list of normalized inspection-type labels, preserving the
+ * order they first appear in. Returns [] for an empty/undefined checkType.
+ */
+export function parseCheckTypes(raw?: string): string[] {
+  if (!raw || !raw.trim()) return [];
+  const labels = splitCheckTypeFragments(raw).map(normalizeCheckTypeFragment);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const label of labels) {
+    const key = label.toLowerCase();
+    if (!seen.has(key)) { seen.add(key); result.push(label); }
+  }
+  return result;
+}
+
 export interface ChecklistStats {
   total: number;
   completed: number;

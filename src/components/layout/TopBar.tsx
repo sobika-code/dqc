@@ -33,9 +33,9 @@ const PAGE_LABELS: Record<PageType, string> = {
   Settings: 'Settings',
   Activity: 'Activity Log',
   IQCCreate: 'IQC — Create Inspection',
-  IQCActive: 'IQC — Active Inspections',
-  IQCPendingReview: 'IQC — Pending Review',
-  IQCRecords: 'IQC — Completed Records',
+  IQCActive: 'IQC — Inspections',
+  IQCPendingReview: 'IQC — Inspections',
+  IQCRecords: 'IQC — Inspections',
 };
 
 type SearchResult = { id: string; label: string; sublabel: string; page: PageType; icon: any };
@@ -124,7 +124,7 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
       .slice(0, 4)
       .forEach(i => out.push({
         id: i.id, label: `${i.inspectionCode} — ${i.projectName}`, sublabel: i.status, icon: PackageSearch,
-        page: i.status === 'Draft' ? 'IQCActive' : i.status === 'Submitted' || i.status === 'Review' ? 'IQCPendingReview' : 'IQCRecords',
+        page: i.status === 'Draft' || i.status === 'Rework' ? 'IQCActive' : i.status === 'Submitted' || i.status === 'Review' ? 'IQCPendingReview' : 'IQCRecords',
       }));
     return out.slice(0, 8);
   }, [searchQuery, searchIndex]);

@@ -3,22 +3,24 @@ import {
   PackageSearch, Plus, Search, ArrowLeft, Send, Save, ChevronRight, ChevronDown,
   CheckCircle2, Circle, XCircle, Image as ImageIcon, X, ZoomIn, MessageSquare, Trash2, Pencil,
   Layers, RotateCcw, Calendar, FileText, ClipboardCheck, CheckCircle, Ruler, AlertTriangle,
-  Building2, Hash
+  Building2, Hash, ScanEye, Camera, Upload, ArrowRight
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { bomService } from '@/src/services/bomService';
 import { iqcService } from '@/src/services/iqcService';
 import { templateService } from '@/src/services/templateService';
 import { projectService } from '@/src/services/projectService';
+import { instrumentService } from '@/src/services/instrumentService';
 import { currentUser } from '@/src/lib/session';
 import { toast } from '@/src/lib/toast';
+import { generateRejectionNumber, rejectionNumberPrefix } from '@/src/lib/versioning';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   BOM, BOMComponent, IQCInspection, IQCComponentInspection, Project, Template,
-  ChecklistItem, EvidenceImage, WorkflowStatus, QuantityDisposition, PageType
+  ChecklistItem, EvidenceImage, WorkflowStatus, QuantityDisposition, PageType, Instrument, FieldType
 } from '@/src/types';
 import {
-  groupChecklistItems, toLetter, isAnswered, isFailValue, evidenceRequired, remarksRequired, computeChecklistStats, pluralize, dimensionalResult
+  groupChecklistItems, toLetter, isAnswered, isFailValue, evidenceRequired, remarksRequired, computeChecklistStats, pluralize, dimensionalResult, parseCheckTypes
 } from '@/src/lib/checklistHierarchy';
 import { Skeleton } from '@/src/components/ui/Skeleton';
 
@@ -37,7 +39,70 @@ function genEvidenceId(): string {
   return `ev-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-const DISPOSITIONS: QuantityDisposition[] = ['Accepted', 'Rejected', 'Accepted (Concession)'];
+/**
+ * Received Qty = Accepted Qty + Rejected Qty must always hold — if the
+ * three fields don't add up, the split is invalid and no disposition can
+ * be derived from it yet.
+ */
+function quantitiesMismatch(received?: number, accepted?: number, rejected?: number): boolean {
+  if (received === undefined || accepted === undefined || rejected === undefined) return false;
+  return accepted + rejected !== received;
+}
+
+/**
+ * The disposition is derived from the quantity split, not chosen by hand:
+ * all received qty accepted -> Accepted, all rejected -> Rejected, a mix
+ * of both -> Partially Accepted. Stays Pending until all three fields are
+ * filled in and consistent.
+ */
+function computeDisposition(received?: number, accepted?: number, rejected?: number): QuantityDisposition {
+  if (received === undefined || accepted === undefined || rejected === undefined) return 'Pending';
+  if (!received || quantitiesMismatch(received, accepted, rejected)) return 'Pending';
+  if (accepted === received && rejected === 0) return 'Accepted';
+  if (accepted === 0 && rejected === received) return 'Rejected';
+  return 'Partially Accepted';
+}
+
+/**
+ * Common remark categories pulled straight from the real IQC Log history —
+ * offered as quick-pick suggestions on the component Remarks field so
+ * inspectors don't have to retype them, without ever restricting free text.
+ */
+const REMARK_SUGGESTIONS = [
+  'BOM mismatch', 'Item code mismatch', 'Brand mismatch', 'Specification mismatch',
+  'Shortage', 'Replacement', 'Re-inspection', 'Concessionally accepted',
+  'Not in BOM', 'New item', 'Other inspection observations',
+];
+
+/** "Visual Inspection" -> "Visual" for compact summary badges; custom check types pass through untouched. */
+function shortCheckTypeLabel(checkType: string): string {
+  const trimmed = checkType.trim();
+  return trimmed.replace(/ Inspection$/i, '') || trimmed;
+}
+
+/**
+ * A component's checklist can freely mix check categories — e.g. Visual +
+ * Dimensional, Visual + Functional, Power ON only — since each checkpoint
+ * carries its own free-text `checkType` (see IQCTemplateEditor). This just
+ * summarizes the distinct categories actually present on THIS component's
+ * template, in first-seen order, so the real pattern is visible at a
+ * glance instead of only being implicit in the checkpoint list below.
+ */
+function summarizeInspectionTypes(items: ChecklistItem[]): string {
+  const leaves = items.filter(i => !i.kind || i.kind === 'SubCheckpoint');
+  const seen: string[] = [];
+  for (const item of leaves) {
+    // A single checkpoint's checkType can itself be a combined real-world
+    // description (e.g. "FUNCTIONAL TEST/VISUAL INSPECTION") — parseCheckTypes
+    // splits it so every distinct type it names contributes to the summary,
+    // not just whichever substring happened to match first.
+    for (const parsed of parseCheckTypes(item.checkType)) {
+      const label = shortCheckTypeLabel(parsed);
+      if (!seen.includes(label)) seen.push(label);
+    }
+  }
+  return seen.join(' + ');
+}
 
 const STATUS_STYLES: Record<string, string> = {
   Approved: 'bg-success/10 text-success border-success/20',
@@ -45,6 +110,7 @@ const STATUS_STYLES: Record<string, string> = {
   Submitted: 'bg-blue-50 text-blue-700 border-blue-100',
   Review: 'bg-blue-50 text-blue-700 border-blue-100',
   Draft: 'bg-primary/5 text-primary border-primary/10',
+  Rework: 'bg-warning/10 text-warning border-warning/20',
 };
 
 const componentStatusIcon = (status: IQCComponentInspection['status']) => {
@@ -53,9 +119,100 @@ const componentStatusIcon = (status: IQCComponentInspection['status']) => {
   return <Circle className="w-3.5 h-3.5" />;
 };
 
-/** "Draft" is correct internally but reads as "In Progress" to an inspector on the IQC Home cards. */
+/** A completed component's overall result: FAIL if any of its checkpoints failed, otherwise PASS. */
+function componentOverallResult(component: IQCComponentInspection): 'PASS' | 'FAIL' {
+  return component.items.some(isFailValue) ? 'FAIL' : 'PASS';
+}
+
+/** Response types where one tap/selection completes the answer — safe to auto-collapse their accordion row immediately, unlike Text/Measurement which are still being typed. */
+const ONE_TAP_TYPES: FieldType[] = ['PassFailNA', 'YesNoNA', 'Checkbox', 'Dropdown', 'Media'];
+
+/** One-line summary of a checkpoint's current answer, shown when its accordion row is collapsed. */
+function answerPreview(item: ChecklistItem): string {
+  if (!isAnswered(item)) return 'Not answered yet';
+  switch (item.type) {
+    case 'Measurement': {
+      const result = dimensionalResult(item);
+      return `${item.value}${item.unit ? ` ${item.unit}` : ''}${result ? ` · ${result.toUpperCase()}` : ''}`;
+    }
+    case 'Media':
+      return item.value ? 'Photo attached' : 'No photo';
+    case 'Text':
+      return String(item.value);
+    default:
+      return String(item.value);
+  }
+}
+
+/**
+ * Whether any checkpoint on this component is Dimensional or Functional — the
+ * cases that call for a registered measuring/test instrument. Uses
+ * parseCheckTypes so real-world wording ("Function Test", "FUNCTIONAL
+ * TEST/VISUAL INSPECTION", etc.) is recognized the same as the canonical
+ * suggestions, not just an exact "Dimensional"/"Functional" match.
+ */
+function componentNeedsInstrument(items: ChecklistItem[]): boolean {
+  return items.some(i => i.type === 'Measurement' || parseCheckTypes(i.checkType).some(t => t === 'Dimensional Inspection' || t === 'Functional Inspection'));
+}
+
+interface SubmissionIssue {
+  componentId: string;
+  componentName: string;
+  itemId?: string;
+  message: string;
+}
+
+/**
+ * The final, consolidated gate before submission — re-checks every rule across
+ * every component in one pass, independent of (and in addition to) the
+ * per-component Save validation. Per-component saves already enforce most of
+ * this, but this is the explicit, defense-in-depth check the inspector sees
+ * right before an irreversible submit.
+ */
+function validateFullInspection(inspection: IQCInspection): SubmissionIssue[] {
+  const issues: SubmissionIssue[] = [];
+
+  for (const c of inspection.components) {
+    const push = (message: string, itemId?: string) => issues.push({ componentId: c.id, componentName: c.componentName, itemId, message });
+
+    for (const item of c.items) {
+      if (item.kind && item.kind !== 'SubCheckpoint') continue;
+      if (item.required && !isAnswered(item)) push(`"${item.label}" is not answered`, item.id);
+      if (evidenceRequired(item) && !(item.images && item.images.length > 0)) push(`"${item.label}" requires photo evidence`, item.id);
+      if (remarksRequired(item) && !(item.comment && item.comment.trim())) push(`"${item.label}" requires remarks`, item.id);
+    }
+
+    if (c.receivedQty === undefined) push('Received Qty is not entered');
+    if (c.acceptedQty === undefined) push('Accepted Qty is not entered');
+    if (c.rejectedQty === undefined) push('Rejected Qty is not entered');
+    if (c.receivedQty !== undefined && c.acceptedQty !== undefined && c.rejectedQty !== undefined
+      && quantitiesMismatch(c.receivedQty, c.acceptedQty, c.rejectedQty)) {
+      push(`Accepted (${c.acceptedQty}) + Rejected (${c.rejectedQty}) must equal Received (${c.receivedQty})`);
+    }
+    if ((c.rejectedQty ?? 0) > 0 && !c.rejectionNumber) push('Rejection Number was not generated');
+
+    if (c.items.some(remarksRequired) && !c.remarks?.trim()) push('Component Remarks is required — a failed item requires it');
+
+    if (c.requiresSerialNumber) {
+      const receivedQty = c.receivedQty ?? 0;
+      const filledCount = receivedQty > 1
+        ? (c.serialNumbers || []).filter(s => s.trim()).length
+        : (c.serialNumber?.trim() ? 1 : 0);
+      if (filledCount < Math.max(receivedQty, 1)) push('Serial Number is required for this component');
+    }
+
+    if (componentNeedsInstrument(c.items) && !c.instrumentUsed?.trim()) push('Measuring Instrument is required for this component');
+  }
+
+  return issues;
+}
+
+/** Internal WorkflowStatus values read differently to an inspector on the IQC Home cards. */
 function displayStatus(status: WorkflowStatus): string {
-  return status === 'Draft' ? 'In Progress' : status;
+  if (status === 'Draft') return 'In Progress';
+  if (status === 'Submitted' || status === 'Review') return 'Pending Review';
+  if (status === 'Rework') return 'Returned for Rework';
+  return status;
 }
 
 interface IQCHubProps {
@@ -71,21 +228,26 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [successOverlay, setSuccessOverlay] = useState<string | null>(null);
 
   const [selected, setSelected] = useState<IQCInspection | null>(null);
   const [activeComponentId, setActiveComponentId] = useState<string | null>(null);
+  /** 'progress' = the component checklist/overview screen; 'detail' = one component's full inspection form. */
+  const [componentView, setComponentView] = useState<'progress' | 'detail'>('detail');
   const [shakeItemIds, setShakeItemIds] = useState<Set<string>>(new Set());
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [showReviewSummary, setShowReviewSummary] = useState(false);
+  const [previewComponentId, setPreviewComponentId] = useState<string | null>(null);
 
   const [projects, setProjects] = useState<Project[]>([]);
   const [iqcTemplates, setIqcTemplates] = useState<Template[]>([]);
+  const [instruments, setInstruments] = useState<Instrument[]>([]);
 
   // BOM mode
   const [bomProjectId, setBomProjectId] = useState('');
   const [bom, setBom] = useState<BOM | null | undefined>(undefined);
-  const [componentForm, setComponentForm] = useState<{ id: string | null; name: string; itemCode: string; partNumber: string; category: string; uom: string; specification: string; templateId: string }>({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '' });
+  const [componentForm, setComponentForm] = useState<{ id: string | null; name: string; itemCode: string; partNumber: string; category: string; uom: string; specification: string; templateId: string; requiresSerialNumber: boolean }>({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '', requiresSerialNumber: false });
 
   // Create wizard
   const [createStep, setCreateStep] = useState<'details' | 'components'>('details');
@@ -102,21 +264,19 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
   const canContinue = !!inspectionDate && !!grnNo.trim() && !!createProjectId && !!createBomId;
 
   const evidenceInputRef = useRef<HTMLInputElement>(null);
+  const evidenceUploadInputRef = useRef<HTMLInputElement>(null);
   const pendingEvidence = useRef<{ itemId: string } | null>(null);
   const itemRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const sectionRefs = useRef<Record<IQCListFilter, HTMLDivElement | null>>({ All: null, Draft: null, Submitted: null, Completed: null });
+  const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipNextAutoSave = useRef(true);
 
-  useEffect(() => { fetchInspections(); }, []);
+  useEffect(() => { fetchInspections(); instrumentService.getInstruments().then(setInstruments); }, []);
 
-  // IQC Home shows all three sections at once — a sidebar link (Active /
-  // Pending Review / Completed Records) just scrolls straight to its section
-  // rather than hiding the other two.
-  useEffect(() => {
-    if (initialFilter === 'All') return;
-    const t = setTimeout(() => sectionRefs.current[initialFilter]?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loading]);
+  // IQC Home shows one filtered list at a time — Active / Pending Review / Completed
+  // Records are tabs, not three stacked sections. A sidebar link sets this filter
+  // directly rather than scrolling to a section.
+  const [activeFilter, setActiveFilter] = useState<IQCListFilter>(initialFilter);
+  useEffect(() => { setActiveFilter(initialFilter); }, [initialFilter]);
 
   const fetchInspections = async () => {
     setLoading(true);
@@ -136,13 +296,13 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
     await fetchProjectsAndTemplates();
     setBomProjectId('');
     setBom(undefined);
-    setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '' });
+    setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '', requiresSerialNumber: false });
     setMode('bom');
   };
 
   const loadBomForProject = async (projectId: string) => {
     setBomProjectId(projectId);
-    setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '' });
+    setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '', requiresSerialNumber: false });
     if (!projectId) { setBom(undefined); return; }
     const draft = await bomService.getDraftBOM(projectId);
     if (draft) { setBom(draft); return; }
@@ -181,12 +341,13 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
         uom: componentForm.uom.trim() || undefined,
         specification: componentForm.specification.trim() || undefined,
         templateId: componentForm.templateId || undefined,
+        requiresSerialNumber: componentForm.requiresSerialNumber,
       };
       const updated = componentForm.id
         ? await bomService.updateComponent(bom.id, componentForm.id, payload)
         : await bomService.addComponent(bom.id, payload);
       setBom(updated);
-      setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '' });
+      setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '', requiresSerialNumber: false });
       toast.success(componentForm.id ? 'Component updated' : 'Component added', payload.name);
     } catch (e: any) {
       toast.error('Could not save component', e.message);
@@ -194,7 +355,7 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
   };
 
   const handleEditComponent = (c: BOMComponent) => {
-    setComponentForm({ id: c.id, name: c.name, itemCode: c.itemCode || '', partNumber: c.partNumber || '', category: c.category || '', uom: c.uom || '', specification: c.specification || '', templateId: c.templateId || '' });
+    setComponentForm({ id: c.id, name: c.name, itemCode: c.itemCode || '', partNumber: c.partNumber || '', category: c.category || '', uom: c.uom || '', specification: c.specification || '', templateId: c.templateId || '', requiresSerialNumber: c.requiresSerialNumber || false });
   };
 
   const handleDeleteComponent = async (componentId: string, name: string) => {
@@ -280,6 +441,7 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
         templateId: c.templateId,
         templateName,
         templateRevision,
+        requiresSerialNumber: c.requiresSerialNumber,
         items,
       };
     }));
@@ -296,20 +458,99 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
     });
 
     toast.success('IQC inspection created', created.inspectionCode);
+    skipNextAutoSave.current = true;
+    setAutoSaveStatus('idle');
     setSelected(created);
     setActiveComponentId(created.components[0]?.id || null);
+    // A brand-new inspection opens straight into its first component — the
+    // progress list only matters once there's actual progress to show.
+    setComponentView('detail');
     setMode('execution');
     fetchInspections();
   };
 
   // ---------------- Execution / Review ----------------
   const handleOpenInspection = (inspection: IQCInspection) => {
+    skipNextAutoSave.current = true;
+    setAutoSaveStatus('idle');
     setSelected(inspection);
     setActiveComponentId(inspection.components.find(c => c.status !== 'Completed')?.id || inspection.components[0]?.id || null);
     setShakeItemIds(new Set());
     setShowReviewSummary(false);
-    setMode(inspection.status === 'Draft' ? 'execution' : 'review');
+    // Resuming a Draft always lands on the component progress/list screen first.
+    setComponentView('progress');
+    // Draft/Rework are the only statuses the inspector may still edit — a Rework
+    // decision sends the inspection back to be fixed and resubmitted, same as
+    // IPQC's review flow.
+    const editable = inspection.status === 'Draft' || inspection.status === 'Rework';
+    setMode(editable ? 'execution' : 'review');
   };
+
+  const persistInspection = async (inspection: IQCInspection) => {
+    setAutoSaveStatus('saving');
+    await iqcService.updateIQCInspection(inspection.id, { components: inspection.components });
+    setAutoSaveStatus('saved');
+  };
+
+  // Auto-save: debounce persisting every change so progress is never lost if the
+  // inspector switches components, navigates away, closes the tab, or the browser
+  // crashes — without hammering storage on every keystroke.
+  useEffect(() => {
+    if (mode !== 'execution' || !selected) return;
+    if (skipNextAutoSave.current) {
+      skipNextAutoSave.current = false;
+      return;
+    }
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(() => {
+      persistInspection(selected);
+    }, 1200);
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected, mode]);
+
+  // Safety net for the debounce window: if the tab is closed/backgrounded before
+  // the 1.2s auto-save timer fires, flush immediately so nothing entered in the
+  // last moment is lost. localStorage writes are synchronous under the hood, so
+  // this completes even during unload.
+  const latestRef = useRef({ mode, selected });
+  latestRef.current = { mode, selected };
+
+  useEffect(() => {
+    const flush = () => {
+      const { mode: m, selected: s } = latestRef.current;
+      if (m !== 'execution' || !s || !autoSaveTimer.current) return;
+      clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = null;
+      persistInspection(s);
+    };
+    const onVisibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // A second safety net, distinct from the browser-level one above: navigating to a
+  // completely different page in the app (Dashboard, Projects, another sidebar item)
+  // unmounts this whole component without ever firing pagehide/visibilitychange — the
+  // browser tab itself never unloads, only the React tree changes. An empty-deps
+  // effect's cleanup only runs on true unmount (never on every selected/mode edit), so
+  // this is the one place that safely catches "leaves the screen" via in-app navigation.
+  useEffect(() => {
+    return () => {
+      const { mode: m, selected: s } = latestRef.current;
+      if (m === 'execution' && s && autoSaveTimer.current) {
+        clearTimeout(autoSaveTimer.current);
+        autoSaveTimer.current = null;
+        iqcService.updateIQCInspection(s.id, { components: s.components });
+      }
+    };
+  }, []);
 
   const activeComponent = selected?.components.find(c => c.id === activeComponentId) || null;
   const readOnly = mode === 'review';
@@ -317,8 +558,31 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
 
   const updateActiveComponent = (updates: Partial<IQCComponentInspection>) => {
     if (!selected || !activeComponent) return;
-    const nextStatus = updates.status ?? (activeComponent.status === 'Pending' ? 'In Progress' : activeComponent.status);
-    const components = selected.components.map(c => c.id === activeComponent.id ? { ...c, ...updates, status: nextStatus } : c);
+    // Editing a previously-Completed component (e.g. flipping an answer to Fail after
+    // it was saved) must drop it back to In Progress, so it has to clear validation
+    // again via Save before the inspection can be submitted — otherwise a newly-failed
+    // item with unmet remarks/evidence could slip past the submit gate unnoticed.
+    const nextStatus = updates.status ?? (activeComponent.status !== 'In Progress' ? 'In Progress' : activeComponent.status);
+
+    // Rejection Number is never typed by hand: the instant any qty is rejected it's
+    // assigned automatically and stays fixed; if the rejection is later corrected
+    // back to 0, the stale number is cleared so the field reads N/A again.
+    const mergedRejectedQty = updates.rejectedQty !== undefined ? updates.rejectedQty : activeComponent.rejectedQty;
+    let rejectionNumber = updates.rejectionNumber !== undefined ? updates.rejectionNumber : activeComponent.rejectionNumber;
+    if ((mergedRejectedQty ?? 0) > 0) {
+      if (!rejectionNumber) {
+        const division = projects.find(p => p.id === selected.projectId)?.division || 'General';
+        const prefix = rejectionNumberPrefix(division);
+        const existingCount = [...inspections, selected]
+          .flatMap(i => i.components.map(c => c.rejectionNumber || ''))
+          .filter(n => n.startsWith(prefix)).length;
+        rejectionNumber = generateRejectionNumber(division, existingCount);
+      }
+    } else {
+      rejectionNumber = undefined;
+    }
+
+    const components = selected.components.map(c => c.id === activeComponent.id ? { ...c, ...updates, rejectionNumber, status: nextStatus } : c);
     setSelected({ ...selected, components });
   };
 
@@ -329,14 +593,28 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
     setShakeItemIds(prev => { if (!prev.has(itemId)) return prev; const n = new Set(prev); n.delete(itemId); return n; });
   };
 
-  const triggerEvidenceBrowse = (itemId: string) => {
+  const triggerEvidenceBrowse = (itemId: string, mode: 'capture' | 'upload' = 'capture') => {
     pendingEvidence.current = { itemId };
-    evidenceInputRef.current?.click();
+    (mode === 'upload' ? evidenceUploadInputRef : evidenceInputRef).current?.click();
   };
 
   const handleEvidenceFilesSelected = async (files: FileList | null) => {
     const pending = pendingEvidence.current;
     if (!files || !files.length || !pending || !activeComponent) return;
+    const targetItem = activeComponent.items.find(i => i.id === pending.itemId);
+    if (!targetItem) return;
+
+    // A "Photo" response checkpoint's picked image IS its answer (single value) —
+    // distinct from the Evidence attachments (images[]) every other response
+    // type can optionally carry alongside its answer.
+    if (targetItem.type === 'Media') {
+      const dataUrl = await iqcService.uploadImage(files[0]);
+      const items = activeComponent.items.map(i => i.id === pending.itemId ? { ...i, value: dataUrl } : i);
+      updateActiveComponent({ items });
+      toast.success('Photo captured');
+      return;
+    }
+
     const newImages: EvidenceImage[] = [];
     for (const file of Array.from(files)) {
       const dataUrl = await iqcService.uploadImage(file);
@@ -377,6 +655,42 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
     fetchInspections();
   };
 
+  /**
+   * The sticky header's back arrow — "leaves the screen" without an explicit Save.
+   * Unlike Save & Exit, this needs no confirmation/toast, but it must still flush any
+   * edit sitting in the auto-save debounce window first: clearing `selected` re-runs
+   * the auto-save effect, whose cleanup only cancels the pending timer rather than
+   * persisting it, so without this the last <1.2s of typing would be silently lost.
+   */
+  const handleBackToList = async () => {
+    if (mode === 'execution' && selected && autoSaveTimer.current) {
+      clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = null;
+      await iqcService.updateIQCInspection(selected.id, { components: selected.components });
+    }
+    setMode('list');
+    setSelected(null);
+    fetchInspections();
+  };
+
+  /**
+   * Explicit "Save Draft" — persists exactly what's on screen right now, with
+   * no validation and no status change, and stays on the current component.
+   * Distinct from "Save & Next Component", which requires everything complete
+   * before marking the component Completed and advancing. Auto-save already
+   * covers this in the background; this just gives the inspector an explicit,
+   * immediate checkpoint on demand (and flushes the pending debounce).
+   */
+  const handleSaveDraft = async () => {
+    if (!selected) return;
+    if (autoSaveTimer.current) { clearTimeout(autoSaveTimer.current); autoSaveTimer.current = null; }
+    setIsSaving(true);
+    await iqcService.updateIQCInspection(selected.id, { components: selected.components });
+    setIsSaving(false);
+    setAutoSaveStatus('saved');
+    toast.success('Draft saved', 'Your progress has been saved — nothing entered so far will be lost.');
+  };
+
   const handleSaveComponent = async () => {
     if (!selected || !activeComponent) return;
     const { unanswered, missingEvidence, missingRemarks } = validateComponent(activeComponent);
@@ -392,8 +706,28 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
       if (firstId) itemRefs.current[firstId]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
-    if (activeComponent.disposition === 'Pending') {
-      toast.error('Select a disposition', 'Accepted, Rejected, or Accepted (Concession) before saving this component.');
+    if (activeComponent.receivedQty === undefined || activeComponent.acceptedQty === undefined || activeComponent.rejectedQty === undefined) {
+      toast.error('Quantities required', 'Received, Accepted and Rejected quantities must all be entered before saving this component.');
+      return;
+    }
+    if (quantitiesMismatch(activeComponent.receivedQty, activeComponent.acceptedQty, activeComponent.rejectedQty)) {
+      toast.error('Quantity mismatch', `Accepted (${activeComponent.acceptedQty}) + Rejected (${activeComponent.rejectedQty}) must equal Received (${activeComponent.receivedQty}).`);
+      return;
+    }
+    if (activeComponent.requiresSerialNumber) {
+      const receivedQty = activeComponent.receivedQty ?? 0;
+      const filledCount = receivedQty > 1
+        ? (activeComponent.serialNumbers || []).filter(s => s.trim()).length
+        : (activeComponent.serialNumber?.trim() ? 1 : 0);
+      if (filledCount < Math.max(receivedQty, 1)) {
+        toast.error('Serial number required', receivedQty > 1
+          ? `Record all ${receivedQty} serial numbers before saving this component (${filledCount} of ${receivedQty} entered).`
+          : 'This component requires a serial number before saving.');
+        return;
+      }
+    }
+    if (activeComponent.items.some(remarksRequired) && !activeComponent.remarks?.trim()) {
+      toast.error('Component remarks required', 'A failed item on this component requires remarks before saving — add an overall remark explaining it.');
       return;
     }
 
@@ -409,6 +743,9 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
     const nextPending = components.find(c => c.status !== 'Completed');
     setActiveComponentId(nextPending ? nextPending.id : components[0]?.id || null);
     if (!nextPending) toast.success('All components complete', 'Ready for review.');
+    // Land back on the component progress/list screen rather than jumping straight
+    // into the next form — the inspector picks up from there, in their own time.
+    setComponentView('progress');
   };
 
   const allComponentsCompleted = selected ? selected.components.every(c => c.status === 'Completed') : false;
@@ -438,11 +775,33 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
       toast.error('Complete all components first', `${remaining} component(s) still pending.`);
       return;
     }
+    setPreviewComponentId(null);
     setShowReviewSummary(true);
+  };
+
+  // Final, consolidated submission gate — recomputed every time the Review
+  // Summary is open, independent of the per-component Save validation.
+  const submissionIssues = useMemo(() => (selected ? validateFullInspection(selected) : []), [selected]);
+
+  /** Clicking a listed issue jumps straight to the exact component (and checkpoint, if applicable). */
+  const handleJumpToIssue = (issue: SubmissionIssue) => {
+    setShowReviewSummary(false);
+    setPreviewComponentId(null);
+    setActiveComponentId(issue.componentId);
+    setComponentView('detail');
+    if (issue.itemId) {
+      const itemId = issue.itemId;
+      setShakeItemIds(new Set([itemId]));
+      setTimeout(() => itemRefs.current[itemId]?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 350);
+    }
   };
 
   const handleConfirmSubmit = async () => {
     if (!selected) return;
+    if (submissionIssues.length > 0) {
+      toast.error('Please complete the following required fields', `${submissionIssues.length} item(s) still need attention.`);
+      return;
+    }
     setIsSaving(true);
     await iqcService.updateIQCInspection(selected.id, { components: selected.components });
     await iqcService.updateStatus(selected.id, 'Submitted');
@@ -456,7 +815,7 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
     setIsSaving(true);
     await iqcService.updateStatus(selected.id, status);
     setIsSaving(false);
-    setSuccessOverlay(status === 'Approved' ? 'IQC inspection approved' : 'IQC inspection rejected');
+    setSuccessOverlay(status === 'Approved' ? 'IQC inspection approved' : 'IQC inspection returned to inspector');
   };
 
   useEffect(() => {
@@ -498,6 +857,15 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
         className="hidden"
         onChange={(e) => { handleEvidenceFilesSelected(e.target.files); e.target.value = ''; }}
       />
+      {/* No `capture` attribute — opens the gallery/file picker instead of forcing the camera, for "Upload Photo". */}
+      <input
+        ref={evidenceUploadInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(e) => { handleEvidenceFilesSelected(e.target.files); e.target.value = ''; }}
+      />
 
       <AnimatePresence mode="wait">
         {mode === 'list' && (() => {
@@ -506,12 +874,27 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
             i.name.toLowerCase().includes(q) || i.inspectionCode.toLowerCase().includes(q) ||
             (i.supplierName || '').toLowerCase().includes(q) || (i.grnNo || '').toLowerCase().includes(q);
 
-          const active = inspections.filter(i => i.status === 'Draft' && matchesSearch(i));
+          const active = inspections.filter(i => (i.status === 'Draft' || i.status === 'Rework') && matchesSearch(i));
           const pendingReview = inspections.filter(i => (i.status === 'Submitted' || i.status === 'Review') && matchesSearch(i));
           const completed = inspections.filter(i => (i.status === 'Approved' || i.status === 'Rejected') && matchesSearch(i));
+          const all = [...active, ...pendingReview, ...completed];
+
+          const FILTER_TABS: { key: IQCListFilter; label: string; count: number }[] = [
+            { key: 'All', label: 'All', count: all.length },
+            { key: 'Draft', label: 'Active Inspections', count: active.length },
+            { key: 'Submitted', label: 'Pending Review', count: pendingReview.length },
+            { key: 'Completed', label: 'Completed Records', count: completed.length },
+          ];
+          const visible = activeFilter === 'All' ? all : activeFilter === 'Draft' ? active : activeFilter === 'Submitted' ? pendingReview : completed;
+          const emptyText = {
+            All: 'No IQC inspections yet. Set up a BOM, then create one.',
+            Draft: 'No inspections in progress.',
+            Submitted: 'Nothing awaiting review.',
+            Completed: 'No completed records yet.',
+          }[activeFilter];
 
           return (
-            <motion.div key="list" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }} className="space-y-10 pb-20">
+            <motion.div key="list" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.2 }} className="space-y-6 pb-20">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
                 <div>
                   <h1 className="text-3xl font-black text-on-surface tracking-tighter">IQC – Incoming Quality Control</h1>
@@ -533,22 +916,27 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                   className="w-full pl-10 pr-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/20 transition-all text-on-surface" />
               </div>
 
-              <InspectionSection sectionRef={(el) => { sectionRefs.current.Draft = el; }} title="Active Inspections" count={active.length} emptyText="No inspections in progress.">
-                {active.map((i, idx) => <InspectionCard key={i.id} inspection={i} index={idx} onClick={() => handleOpenInspection(i)} />)}
-              </InspectionSection>
+              <div className="flex items-center gap-2 flex-wrap">
+                {FILTER_TABS.map(tab => (
+                  <button key={tab.key} onClick={() => setActiveFilter(tab.key)}
+                    className={cn(
+                      "flex items-center gap-2 px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all shrink-0 min-h-[36px]",
+                      activeFilter === tab.key ? "bg-primary text-white shadow-sm" : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high"
+                    )}>
+                    {tab.label}
+                    <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded-full", activeFilter === tab.key ? "bg-white/20" : "bg-surface-container-high")}>{tab.count}</span>
+                  </button>
+                ))}
+              </div>
 
-              <InspectionSection sectionRef={(el) => { sectionRefs.current.Submitted = el; }} title="Pending Review" count={pendingReview.length} emptyText="Nothing awaiting review.">
-                {pendingReview.map((i, idx) => <InspectionCard key={i.id} inspection={i} index={idx} onClick={() => handleOpenInspection(i)} />)}
-              </InspectionSection>
-
-              <InspectionSection sectionRef={(el) => { sectionRefs.current.Completed = el; }} title="Completed Records" count={completed.length} emptyText="No completed records yet.">
-                {completed.map((i, idx) => <InspectionCard key={i.id} inspection={i} index={idx} onClick={() => handleOpenInspection(i)} />)}
-              </InspectionSection>
-
-              {inspections.length === 0 && (
+              {visible.length > 0 ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {visible.map((i, idx) => <InspectionCard key={i.id} inspection={i} index={idx} onClick={() => handleOpenInspection(i)} />)}
+                </div>
+              ) : (
                 <div className="py-24 text-center bento-card border-dashed">
                   <PackageSearch className="w-12 h-12 text-outline mx-auto mb-4 opacity-20" />
-                  <p className="text-on-surface-variant font-bold">No IQC inspections yet. Set up a BOM, then create one.</p>
+                  <p className="text-on-surface-variant font-bold">{emptyText}</p>
                 </div>
               )}
             </motion.div>
@@ -635,6 +1023,17 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                         {iqcTemplates.map(t => <option key={t.id} value={t.id}>{t.name} ({t.revision})</option>)}
                       </select>
                     </div>
+                    <button type="button" onClick={() => setComponentForm(f => ({ ...f, requiresSerialNumber: !f.requiresSerialNumber }))}
+                      className={cn(
+                        "flex items-center gap-2.5 px-4 py-2.5 rounded-xl border-2 text-xs font-black uppercase tracking-widest transition-all w-fit",
+                        componentForm.requiresSerialNumber ? "bg-primary/10 border-primary text-primary" : "bg-surface border-outline-variant text-on-surface-variant hover:border-outline"
+                      )}>
+                      <span className={cn("w-4 h-4 rounded-md border-2 flex items-center justify-center shrink-0",
+                        componentForm.requiresSerialNumber ? "bg-primary border-primary text-white" : "border-outline-variant")}>
+                        {componentForm.requiresSerialNumber && <CheckCircle2 className="w-3 h-3" />}
+                      </span>
+                      Requires Serial Number
+                    </button>
                     {iqcTemplates.length === 0 && (
                       <p className="text-xs text-on-surface-variant">
                         No published IQC templates found.{' '}
@@ -646,7 +1045,7 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                         {componentForm.id ? 'Update Component' : 'Add Component'}
                       </button>
                       {componentForm.id && (
-                        <button onClick={() => setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '' })}
+                        <button onClick={() => setComponentForm({ id: null, name: '', itemCode: '', partNumber: '', category: '', uom: '', specification: '', templateId: '', requiresSerialNumber: false })}
                           className="px-6 py-2.5 rounded-xl border border-outline-variant text-xs font-bold uppercase tracking-widest hover:bg-surface-container transition-all">
                           Cancel
                         </button>
@@ -669,6 +1068,7 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                             {c.itemCode && <span className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant bg-surface-container px-2 py-0.5 rounded">Item: {c.itemCode}</span>}
                             {c.category && <span className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant bg-surface-container px-2 py-0.5 rounded">{c.category}</span>}
                             {c.uom && <span className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant bg-surface-container px-2 py-0.5 rounded">UOM: {c.uom}</span>}
+                            {c.requiresSerialNumber && <span className="text-[9px] font-black uppercase tracking-widest text-secondary bg-secondary/10 px-2 py-0.5 rounded">Serialized</span>}
                             {tmpl ? (
                               <span className="text-[9px] font-black uppercase tracking-widest text-primary bg-primary/10 px-2 py-0.5 rounded">{tmpl.name} · {tmpl.revision}</span>
                             ) : (
@@ -792,7 +1192,13 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
 
                     <div className="space-y-2">
                       {filteredComponents.map(c => {
-                        const hasTemplate = !!c.templateId;
+                        // A component's templateId must still point at a currently-Published
+                        // template — if that template has since been marked Obsolete (or
+                        // deleted), it can no longer be used to start a new inspection, even
+                        // though the BOM component still references its id.
+                        const linkedTemplate = iqcTemplates.find(t => t.id === c.templateId);
+                        const hasTemplate = !!c.templateId && !!linkedTemplate;
+                        const isObsolete = !!c.templateId && !linkedTemplate;
                         const checked = selectedComponentIds.has(c.id);
                         return (
                           <button key={c.id} type="button" disabled={!hasTemplate}
@@ -813,7 +1219,8 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                               {c.specification && <p className="text-xs text-on-surface-variant font-medium">{c.specification}</p>}
                               <p className="text-[10px] text-on-surface-variant font-bold uppercase tracking-widest">
                                 {c.uom && <>UOM: {c.uom}</>}
-                                {!hasTemplate && <span className="text-error ml-2">No approved checklist — configure in BOM management</span>}
+                                {!c.templateId && <span className="text-error ml-2">No approved checklist — configure in BOM management</span>}
+                                {isObsolete && <span className="text-error ml-2">Template is obsolete — assign a new one in BOM management</span>}
                               </p>
                             </div>
                           </button>
@@ -841,13 +1248,29 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
           <motion.div key="detail" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -24 }} transition={{ duration: 0.25 }} className="max-w-4xl mx-auto space-y-6 pb-32">
             <div className="flex justify-between items-center bg-surface-container shadow-sm p-6 rounded-3xl border border-outline-variant sticky top-4 z-30 backdrop-blur-md bg-opacity-80 flex-wrap gap-4">
               <div className="flex items-center gap-4">
-                <button onClick={() => { setMode('list'); setSelected(null); }} className="icon-glow p-2.5 hover:bg-surface rounded-full transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center">
+                <button onClick={handleBackToList} className="icon-glow p-2.5 hover:bg-surface rounded-full transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center">
                   <ArrowLeft className="w-6 h-6" />
                 </button>
                 <div>
-                  <h2 className="text-xl font-black text-on-surface tracking-tight">{selected.projectName}</h2>
-                  <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
-                    {mode === 'review' ? (canDecide ? 'Reviewing Submission' : 'Permanent Record') : 'Executing IQC Inspection'}
+                  <h2 className="text-xl font-black text-on-surface tracking-tight">IQC Inspection</h2>
+                  <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5">
+                    {mode === 'review'
+                      ? (canDecide ? 'Reviewing Submission' : 'Permanent Record')
+                      : activeComponent
+                        ? `Component ${selected.components.findIndex(c => c.id === activeComponent.id) + 1} / ${selected.components.length}`
+                        : 'Executing IQC Inspection'}
+                    {mode === 'execution' && autoSaveStatus !== 'idle' && (
+                      <span className={cn(
+                        "normal-case tracking-normal font-semibold flex items-center gap-1",
+                        autoSaveStatus === 'saving' ? "text-on-surface-variant" : "text-success"
+                      )}>
+                        · {autoSaveStatus === 'saving' ? (
+                          <>Saving<RotateCcw className="w-2.5 h-2.5 animate-spin" /></>
+                        ) : (
+                          <>Saved<CheckCircle2 className="w-2.5 h-2.5" /></>
+                        )}
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -866,9 +1289,9 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                 )}
                 {mode === 'review' && canDecide && (
                   <>
-                    <button onClick={() => handleReviewAction('Rejected')} disabled={isSaving}
+                    <button onClick={() => handleReviewAction('Rework')} disabled={isSaving}
                       className="btn-press flex items-center gap-2 px-6 py-3 rounded-xl border border-error/30 text-error bg-error/5 text-sm font-bold hover:bg-error/10 transition-all uppercase tracking-widest disabled:opacity-50 min-h-[48px]">
-                      <XCircle className="w-4 h-4" /> Reject
+                      <XCircle className="w-4 h-4" /> <span className="hidden sm:inline">Reject /</span> Return
                     </button>
                     <button onClick={() => handleReviewAction('Approved')} disabled={isSaving}
                       className="btn-press bg-success hover:brightness-110 text-white px-8 py-3 rounded-xl font-black flex items-center gap-2 transition-all shadow-lg text-sm uppercase tracking-widest disabled:opacity-50 min-h-[48px]">
@@ -882,14 +1305,27 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
             {/* IQC header */}
             <div className="rounded-2xl overflow-hidden border-2 border-secondary/20 bg-surface-container-lowest shadow-soft">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4 px-6 py-5">
+                <HeaderField label="Product / Project" value={selected.projectName} />
                 <HeaderField label="Inspection ID" value={selected.inspectionCode} />
                 <HeaderField label="BOM Revision" value={selected.bomRevision} />
                 <HeaderField label="Supplier" value={selected.supplierName || '—'} />
                 <HeaderField label="GRN No." value={selected.grnNo || '—'} />
                 <HeaderField label="Inspection Date" value={selected.inspectionDate || '—'} />
-                <HeaderField label="Inspector" value={selected.inspector} />
-                {selected.reviewedByName && <HeaderField label={`${selected.status} By`} value={selected.reviewedByName} />}
-                {selected.reviewedAt && <HeaderField label="Decision Date" value={new Date(selected.reviewedAt).toLocaleString()} />}
+                <HeaderField label="Inspected By" value={selected.inspector} />
+                {selected.submittedByName && <HeaderField label="Submitted By" value={selected.submittedByName} />}
+                {selected.submittedAt && <HeaderField label="Submission Date" value={new Date(selected.submittedAt).toLocaleDateString()} />}
+                {selected.submittedAt && <HeaderField label="Submission Time" value={new Date(selected.submittedAt).toLocaleTimeString()} />}
+                {selected.reviewedByName && <HeaderField label="Reviewer Name" value={selected.reviewedByName} />}
+                {selected.reviewedAt && (() => {
+                  const prefix = selected.status === 'Approved' ? 'Approval' : selected.status === 'Rejected' ? 'Rejection' : 'Return';
+                  const d = new Date(selected.reviewedAt);
+                  return (
+                    <>
+                      <HeaderField label={`${prefix} Date`} value={d.toLocaleDateString()} />
+                      <HeaderField label={`${prefix} Time`} value={d.toLocaleTimeString()} />
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
@@ -910,45 +1346,128 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
               ))}
             </div>
 
-            {/* Component stepper */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 sticky top-[92px] z-20 bg-surface/80 backdrop-blur-md -mx-1 px-1 py-1">
-              {selected.components.map(c => {
-                const active = c.id === activeComponentId;
-                const failCount = c.items.filter(isFailValue).length;
-                return (
-                  <button key={c.id} onClick={() => setActiveComponentId(c.id)}
-                    className={cn(
-                      "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-widest border transition-all",
-                      active ? "bg-primary text-white border-primary shadow-sm"
-                        : c.status === 'Completed' ? "bg-success/10 text-success border-success/20"
-                        : "bg-surface-container-low text-on-surface-variant border-outline-variant hover:border-primary hover:text-primary"
-                    )}>
-                    {componentStatusIcon(c.status)}
-                    {c.componentName}
-                    {failCount > 0 && <span className={cn("opacity-80", active ? "text-white" : "text-error")}>· {failCount} fail</span>}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Component progress/list screen — the landing view whenever the inspector
+                isn't actively filling one specific component's form. */}
+            {mode === 'execution' && componentView === 'progress' && (() => {
+              const completedCount = selected.components.filter(c => c.status === 'Completed').length;
+              const totalCount = selected.components.length;
+              const pct = totalCount ? Math.round((completedCount / totalCount) * 100) : 0;
+              const nextUpId = selected.components.find(c => c.status === 'In Progress')?.id
+                || selected.components.find(c => c.status === 'Pending')?.id;
 
-            {activeComponent && (
-              <ComponentPanel
-                key={activeComponent.id}
-                component={activeComponent}
-                index={selected.components.findIndex(c => c.id === activeComponent.id) + 1}
-                total={selected.components.length}
-                readOnly={readOnly}
-                shakeItemIds={shakeItemIds}
-                itemRefs={itemRefs}
-                onUpdateItem={handleUpdateItem}
-                onUpdateComponentField={(updates) => updateActiveComponent(updates)}
-                onEvidenceBrowse={triggerEvidenceBrowse}
-                onRemoveEvidence={handleRemoveEvidence}
-                onUpdateEvidenceRemark={handleUpdateEvidenceRemark}
-                onPreviewImage={setPreviewImage}
-                onSaveComponent={mode === 'execution' ? handleSaveComponent : undefined}
-                isSaving={isSaving}
-              />
+              return (
+                <div className="space-y-4">
+                  <div className="bento-card space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-black text-on-surface-variant uppercase tracking-[0.2em]">Components</h3>
+                      <span className="text-xs font-black text-primary">{completedCount} / {totalCount} Completed</span>
+                    </div>
+                    <div className="w-full h-2 bg-surface-container-low rounded-full overflow-hidden">
+                      <div className="h-full bg-primary rounded-full transition-all duration-500" style={{ width: `${pct}%` }} />
+                    </div>
+                    <div className="space-y-2.5">
+                      {selected.components.map(c => {
+                        const isCurrent = c.id === nextUpId;
+                        const result = c.status === 'Completed' ? componentOverallResult(c) : null;
+                        return (
+                          <button key={c.id} onClick={() => { setActiveComponentId(c.id); setComponentView('detail'); }}
+                            className={cn(
+                              "w-full flex items-center gap-4 p-4 rounded-xl border-2 text-left transition-all",
+                              c.status === 'Completed' ? "border-success/30 bg-success/[0.03] hover:border-success"
+                                : isCurrent ? "border-primary bg-primary/5 hover:brightness-105"
+                                : "border-outline-variant hover:border-outline"
+                            )}>
+                            <span className={cn(
+                              "w-8 h-8 rounded-full flex items-center justify-center shrink-0 border-2",
+                              c.status === 'Completed' ? "bg-success border-success text-white"
+                                : isCurrent ? "bg-primary border-primary text-white"
+                                : "border-outline-variant text-outline"
+                            )}>
+                              {c.status === 'Completed' ? <CheckCircle2 className="w-4 h-4" /> : isCurrent ? <ArrowRight className="w-4 h-4" /> : <Circle className="w-3 h-3" />}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              {c.itemCode && <p className="text-[10px] font-black text-primary uppercase tracking-widest">{c.itemCode}</p>}
+                              <p className="text-sm font-bold text-on-surface">{c.componentName}</p>
+                              {c.status === 'Completed' ? (
+                                <p className={cn("text-[10px] font-black uppercase tracking-widest mt-0.5", result === 'FAIL' ? "text-error" : "text-success")}>
+                                  {result} · {c.acceptedQty ?? 0} / {c.receivedQty ?? 0} Accepted
+                                </p>
+                              ) : (
+                                <p className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant mt-0.5">
+                                  {c.status === 'In Progress' ? 'In Progress' : 'Pending'}
+                                </p>
+                              )}
+                            </div>
+                            <ChevronRight className="w-5 h-5 text-on-surface-variant shrink-0" />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {allComponentsCompleted && (
+                    <button onClick={handleOpenReviewSummary} disabled={isSaving}
+                      className="btn-press w-full bg-primary hover:brightness-110 text-white py-4 rounded-xl font-black shadow-xl active:scale-95 transition-all uppercase tracking-widest text-sm flex items-center justify-center gap-3">
+                      <Send className="w-5 h-5" /> Review &amp; Submit
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
+
+            {(mode === 'review' || componentView === 'detail') && (
+              <>
+                {mode === 'execution' && (
+                  <button onClick={() => setComponentView('progress')}
+                    className="flex items-center gap-1.5 text-xs font-bold text-on-surface-variant hover:text-primary transition-colors w-fit">
+                    <ArrowLeft className="w-3.5 h-3.5" /> Back to Components
+                  </button>
+                )}
+
+                {/* Component stepper */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 sticky top-[92px] z-20 bg-surface/80 backdrop-blur-md -mx-1 px-1 py-1">
+                  {selected.components.map(c => {
+                    const active = c.id === activeComponentId;
+                    const failCount = c.items.filter(isFailValue).length;
+                    return (
+                      <button key={c.id} onClick={() => setActiveComponentId(c.id)}
+                        className={cn(
+                          "shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[10px] font-bold uppercase tracking-widest border transition-all",
+                          active ? "bg-primary text-white border-primary shadow-sm"
+                            : c.status === 'Completed' ? "bg-success/10 text-success border-success/20"
+                            : "bg-surface-container-low text-on-surface-variant border-outline-variant hover:border-primary hover:text-primary"
+                        )}>
+                        {componentStatusIcon(c.status)}
+                        {c.componentName}
+                        {failCount > 0 && <span className={cn("opacity-80", active ? "text-white" : "text-error")}>· {failCount} fail</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeComponent && (
+                  <ComponentPanel
+                    key={activeComponent.id}
+                    component={activeComponent}
+                    index={selected.components.findIndex(c => c.id === activeComponent.id) + 1}
+                    total={selected.components.length}
+                    readOnly={readOnly}
+                    shakeItemIds={shakeItemIds}
+                    itemRefs={itemRefs}
+                    onUpdateItem={handleUpdateItem}
+                    onUpdateComponentField={(updates) => updateActiveComponent(updates)}
+                    onEvidenceBrowse={triggerEvidenceBrowse}
+                    onRemoveEvidence={handleRemoveEvidence}
+                    onUpdateEvidenceRemark={handleUpdateEvidenceRemark}
+                    onPreviewImage={setPreviewImage}
+                    onSaveComponent={mode === 'execution' ? handleSaveComponent : undefined}
+                    onSaveDraft={mode === 'execution' ? handleSaveDraft : undefined}
+                    isSaving={isSaving}
+                    instruments={instruments}
+                    onRegisterInstrument={(id) => instrumentService.registerInstrument(id).then(setInstruments)}
+                  />
+                )}
+              </>
             )}
           </motion.div>
         )}
@@ -970,11 +1489,26 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
               <div className="p-6 overflow-y-auto space-y-5">
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
                   <SummaryField label="Inspection ID" value={selected.inspectionCode} />
-                  <SummaryField label="Product" value={selected.projectName} />
-                  <SummaryField label="BOM Revision" value={selected.bomRevision} />
-                  <SummaryField label="Supplier" value={selected.supplierName || '—'} />
-                  <SummaryField label="Inspector" value={selected.inspector} />
                   <SummaryField label="Inspection Date" value={selected.inspectionDate || '—'} />
+                  <SummaryField label="GRN No." value={selected.grnNo || '—'} />
+                  <SummaryField label="Product ID / Project" value={selected.projectName} />
+                  <SummaryField label="BOM Revision" value={selected.bomRevision} />
+                  <SummaryField label="Inspected By" value={selected.inspector} />
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 bg-surface-container-low rounded-xl p-4">
+                  {[
+                    { label: 'Total Components', value: selected.components.length, tone: 'text-on-surface' },
+                    { label: 'Completed', value: selected.components.filter(c => c.status === 'Completed').length, tone: 'text-primary' },
+                    { label: 'Total Received', value: selected.components.reduce((sum, c) => sum + (c.receivedQty ?? 0), 0), tone: 'text-on-surface' },
+                    { label: 'Total Accepted', value: selected.components.reduce((sum, c) => sum + (c.acceptedQty ?? 0), 0), tone: 'text-success' },
+                    { label: 'Total Rejected', value: selected.components.reduce((sum, c) => sum + (c.rejectedQty ?? 0), 0), tone: 'text-error' },
+                  ].map(s => (
+                    <div key={s.label} className="flex flex-col items-center text-center gap-0.5">
+                      <span className={cn("text-lg font-black", s.tone)}>{s.value}</span>
+                      <span className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">{s.label}</span>
+                    </div>
+                  ))}
                 </div>
 
                 <div className="grid grid-cols-5 gap-2 bg-surface-container-low rounded-xl p-4">
@@ -992,19 +1526,47 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                   ))}
                 </div>
 
-                <div className="space-y-2">
-                  <h4 className="text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em]">Components</h4>
-                  {selected.components.map(c => (
-                    <div key={c.id} className="flex items-center justify-between p-3 rounded-xl border border-outline-variant bg-surface-container-low/50">
-                      <span className="text-sm font-bold text-on-surface">#{c.slNo} · {c.componentName}</span>
-                      <span className={cn("text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full border",
-                        c.disposition === 'Accepted' ? "bg-success/10 text-success border-success/20"
-                          : c.disposition === 'Rejected' ? "bg-error/10 text-error border-error/20"
-                          : "bg-warning/10 text-warning border-warning/20")}>
-                        {c.disposition}
-                      </span>
+                {submissionIssues.length > 0 && (
+                  <div className="rounded-xl border-2 border-error/40 bg-error/5 p-4 space-y-3">
+                    <h4 className="text-xs font-black text-error uppercase tracking-widest flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4" /> Please complete the following required fields
+                    </h4>
+                    <div className="space-y-1.5">
+                      {submissionIssues.map((issue, i) => (
+                        <button key={i} type="button" onClick={() => handleJumpToIssue(issue)}
+                          className="w-full flex items-center justify-between gap-3 p-2.5 rounded-lg bg-surface border border-error/20 hover:border-error transition-colors text-left">
+                          <span className="text-xs font-semibold text-on-surface">
+                            <span className="font-black text-error">{issue.componentName}:</span> {issue.message}
+                          </span>
+                          <ChevronRight className="w-4 h-4 text-error shrink-0" />
+                        </button>
+                      ))}
                     </div>
-                  ))}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <h4 className="text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em]">Components — tap to open read-only preview</h4>
+                  {selected.components.map(c => {
+                    const hasRejection = (c.rejectedQty ?? 0) > 0;
+                    return (
+                      <button key={c.id} type="button" onClick={() => setPreviewComponentId(c.id)}
+                        className="w-full flex items-center gap-3 p-3 rounded-xl border border-outline-variant bg-surface-container-low/50 hover:border-primary transition-colors text-left">
+                        <span className={cn("w-6 h-6 rounded-full flex items-center justify-center shrink-0",
+                          hasRejection ? "bg-error/10 text-error" : "bg-success/10 text-success")}>
+                          {hasRejection ? <X className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          {c.itemCode && <p className="text-[9px] font-black text-primary uppercase tracking-widest">{c.itemCode}</p>}
+                          <p className="text-sm font-bold text-on-surface">{c.componentName}</p>
+                          <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mt-0.5">
+                            Received: {c.receivedQty ?? 0} &nbsp;·&nbsp; Accepted: {c.acceptedQty ?? 0} &nbsp;·&nbsp; Rejected: {c.rejectedQty ?? 0}
+                          </p>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-on-surface-variant shrink-0" />
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {allFailedItems.length > 0 && (
@@ -1033,14 +1595,61 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
                 <button onClick={() => setShowReviewSummary(false)} className="px-6 py-3 rounded-xl border border-outline-variant text-sm font-bold uppercase tracking-widest hover:bg-surface-container transition-all">
                   Back to Checklist
                 </button>
-                <button onClick={handleConfirmSubmit} disabled={isSaving}
+                <button onClick={handleConfirmSubmit} disabled={isSaving || submissionIssues.length > 0}
+                  title={submissionIssues.length > 0 ? 'Complete the required fields listed above first' : undefined}
                   className="btn-press bg-primary hover:brightness-110 text-white px-8 py-3 rounded-xl font-black flex items-center gap-2 transition-all shadow-lg text-sm uppercase tracking-widest disabled:opacity-50">
-                  <Send className="w-4 h-4" /> Confirm &amp; Submit
+                  <Send className="w-4 h-4" /> Submit for Review
                 </button>
               </div>
             </motion.div>
           </motion.div>
         )}
+      </AnimatePresence>
+
+      {/* Read-only checklist preview for a single component, opened from the Review Summary */}
+      <AnimatePresence>
+        {previewComponentId && selected && (() => {
+          const previewComponent = selected.components.find(c => c.id === previewComponentId);
+          if (!previewComponent) return null;
+          return (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[250] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+              <motion.div initial={{ scale: 0.95, opacity: 0, y: 10 }} animate={{ scale: 1, opacity: 1, y: 0 }} exit={{ scale: 0.95, opacity: 0, y: 10 }} transition={{ type: 'spring', damping: 22, stiffness: 300 }}
+                className="bg-surface w-full max-w-2xl max-h-[85vh] rounded-3xl shadow-overlay overflow-hidden flex flex-col">
+                <div className="p-6 border-b border-outline-variant flex justify-between items-start bg-surface-container-low">
+                  <div>
+                    <h3 className="text-xl font-black text-on-surface">Read-Only Preview</h3>
+                    <p className="text-xs text-on-surface-variant font-medium mt-0.5">{previewComponent.componentName} — completed checklist</p>
+                  </div>
+                  <button onClick={() => setPreviewComponentId(null)} className="p-2 text-on-surface-variant hover:text-primary transition-colors"><X className="w-5 h-5" /></button>
+                </div>
+                <div className="p-6 overflow-y-auto">
+                  <ComponentPanel
+                    component={previewComponent}
+                    index={selected.components.findIndex(c => c.id === previewComponent.id) + 1}
+                    total={selected.components.length}
+                    readOnly
+                    shakeItemIds={new Set()}
+                    itemRefs={itemRefs}
+                    onUpdateItem={() => {}}
+                    onUpdateComponentField={() => {}}
+                    onEvidenceBrowse={() => {}}
+                    onRemoveEvidence={() => {}}
+                    onUpdateEvidenceRemark={() => {}}
+                    onPreviewImage={setPreviewImage}
+                    isSaving={false}
+                    instruments={instruments}
+                    onRegisterInstrument={() => {}}
+                  />
+                </div>
+                <div className="p-6 bg-surface-container-low border-t border-outline-variant flex justify-end">
+                  <button onClick={() => setPreviewComponentId(null)} className="px-6 py-3 rounded-xl border border-outline-variant text-sm font-bold uppercase tracking-widest hover:bg-surface-container transition-all">
+                    Back to Summary
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
 
       <AnimatePresence>
@@ -1070,31 +1679,6 @@ export default function IQCHub({ onPageChange, initialMode = 'list', initialFilt
         )}
       </AnimatePresence>
     </>
-  );
-}
-
-function InspectionSection({ title, count, emptyText, sectionRef, children }: {
-  key?: string;
-  title: string;
-  count: number;
-  emptyText: string;
-  sectionRef: (el: HTMLDivElement | null) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div ref={sectionRef} className="space-y-4 scroll-mt-6">
-      <h2 className="text-lg font-black text-on-surface flex items-center gap-2">
-        {title}
-        <span className="text-xs font-bold text-on-surface-variant bg-surface-container-low px-2 py-0.5 rounded-full">{count}</span>
-      </h2>
-      {count > 0 ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {children}
-        </div>
-      ) : (
-        <p className="text-sm text-on-surface-variant italic py-6 px-1">{emptyText}</p>
-      )}
-    </div>
   );
 }
 
@@ -1164,19 +1748,49 @@ interface ComponentPanelProps {
   itemRefs: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
   onUpdateItem: (itemId: string, updates: Partial<ChecklistItem>) => void;
   onUpdateComponentField: (updates: Partial<IQCComponentInspection>) => void;
-  onEvidenceBrowse: (itemId: string) => void;
+  onEvidenceBrowse: (itemId: string, mode?: 'capture' | 'upload') => void;
   onRemoveEvidence: (itemId: string, imageId: string) => void;
   onUpdateEvidenceRemark: (itemId: string, imageId: string, remark: string) => void;
   onPreviewImage: (url: string) => void;
   onSaveComponent?: () => void;
+  onSaveDraft?: () => void;
   isSaving: boolean;
+  instruments: Instrument[];
+  onRegisterInstrument: (instrumentId: string) => void;
 }
 
 function ComponentPanel({
   component, index, total, readOnly, shakeItemIds, itemRefs, onUpdateItem, onUpdateComponentField,
-  onEvidenceBrowse, onRemoveEvidence, onUpdateEvidenceRemark, onPreviewImage, onSaveComponent, isSaving,
+  onEvidenceBrowse, onRemoveEvidence, onUpdateEvidenceRemark, onPreviewImage, onSaveComponent, onSaveDraft, isSaving,
+  instruments, onRegisterInstrument,
 }: ComponentPanelProps) {
   const { sections, ungrouped } = useMemo(() => groupChecklistItems(component.items), [component.items]);
+  const needsInstrument = useMemo(() => componentNeedsInstrument(component.items), [component.items]);
+  const inspectionTypeSummary = useMemo(() => summarizeInspectionTypes(component.items), [component.items]);
+  // The overall component Remarks (the IQC Log's "Remarks" column) is optional by
+  // default, but becomes mandatory the moment any failed item on this component
+  // has "Require Remarks on Fail" enabled — distinct from that item's own remarks.
+  const componentRemarksRequired = useMemo(() => component.items.some(remarksRequired), [component.items]);
+
+  const addRemarkSuggestion = (suggestion: string) => {
+    const current = (component.remarks || '').trim();
+    const already = current.split(',').map(s => s.trim().toLowerCase()).includes(suggestion.toLowerCase());
+    if (already) return;
+    onUpdateComponentField({ remarks: current ? `${current}, ${suggestion}` : suggestion });
+  };
+
+  const qtyMismatch = quantitiesMismatch(component.receivedQty, component.acceptedQty, component.rejectedQty);
+
+  /** Received/Accepted/Rejected are interlinked — every edit re-derives the disposition from the current split. */
+  const updateQty = (key: 'receivedQty' | 'acceptedQty' | 'rejectedQty', raw: string) => {
+    const value = raw === '' ? undefined : Number(raw);
+    const next = {
+      receivedQty: key === 'receivedQty' ? value : component.receivedQty,
+      acceptedQty: key === 'acceptedQty' ? value : component.acceptedQty,
+      rejectedQty: key === 'rejectedQty' ? value : component.rejectedQty,
+    };
+    onUpdateComponentField({ [key]: value, disposition: computeDisposition(next.receivedQty, next.acceptedQty, next.rejectedQty) } as any);
+  };
 
   return (
     <div className="space-y-6">
@@ -1205,6 +1819,11 @@ function ComponentPanel({
             )}
             <h3 className="text-2xl font-black text-on-surface">{component.componentName}</h3>
             {component.partNumber && <p className="text-xs text-on-surface-variant font-medium mt-0.5">Part No. {component.partNumber}</p>}
+            {inspectionTypeSummary && (
+              <p className="text-[10px] font-bold text-primary uppercase tracking-widest mt-1.5 flex items-center gap-1.5">
+                <ScanEye className="w-3.5 h-3.5" /> {inspectionTypeSummary}
+              </p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-4">
             <HeaderField label="UOM" value={component.uom || '—'} />
@@ -1215,74 +1834,163 @@ function ComponentPanel({
         {/* Quantity disposition */}
         <div className="space-y-3">
           <h4 className="text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em]">Quantity Disposition</h4>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="space-y-1">
               <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">UOM</label>
               <input type="text" readOnly={readOnly} value={component.uom || ''} placeholder="Nos"
                 onChange={(e) => onUpdateComponentField({ uom: e.target.value })}
                 className={cn("w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10", readOnly && "cursor-default")} />
             </div>
-            {([
-              { key: 'receivedQty' as const, label: 'Received' },
-              { key: 'inspectedQty' as const, label: 'Inspected' },
-              { key: 'acceptedQty' as const, label: 'Accepted' },
-              { key: 'rejectedQty' as const, label: 'Rejected' },
-            ]).map(f => (
-              <div key={f.key} className="space-y-1">
-                <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">{f.label} Qty</label>
-                <input type="number" min={0} readOnly={readOnly} value={component[f.key] ?? ''}
-                  onChange={(e) => onUpdateComponentField({ [f.key]: e.target.value === '' ? undefined : Number(e.target.value) } as any)}
-                  className={cn("w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10", readOnly && "cursor-default")} />
-              </div>
-            ))}
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {DISPOSITIONS.map(d => (
-              <button key={d} type="button" disabled={readOnly} onClick={() => onUpdateComponentField({ disposition: d })}
-                className={cn(
-                  "px-4 py-2 rounded-xl border-2 text-xs font-black uppercase tracking-widest transition-all",
-                  component.disposition === d
-                    ? d === 'Accepted' ? "bg-success/10 border-success text-success"
-                      : d === 'Rejected' ? "bg-error/10 border-error text-error"
-                      : "bg-warning/10 border-warning text-warning"
-                    : "bg-surface border-outline-variant text-on-surface-variant hover:border-outline",
-                  readOnly && "cursor-default"
-                )}>
-                {d}
-              </button>
-            ))}
-          </div>
-          {(component.disposition === 'Rejected' || component.rejectionNumber) && (
             <div className="space-y-1">
-              <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Rejection Number (if applicable)</label>
-              <input type="text" readOnly={readOnly} value={component.rejectionNumber || ''} placeholder="e.g. NCR-2026-014"
-                onChange={(e) => onUpdateComponentField({ rejectionNumber: e.target.value })}
-                className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10" />
+              <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Received Qty <span className="text-error">*</span></label>
+              <input type="number" min={0} readOnly={readOnly} value={component.receivedQty ?? ''}
+                onChange={(e) => updateQty('receivedQty', e.target.value)}
+                className={cn("w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10", readOnly && "cursor-default")} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Accepted Qty <span className="text-error">*</span></label>
+              <input type="number" min={0} readOnly={readOnly} value={component.acceptedQty ?? ''}
+                onChange={(e) => updateQty('acceptedQty', e.target.value)}
+                className={cn("w-full bg-surface-container-low border rounded-xl p-3 text-sm font-bold outline-none focus:ring-4",
+                  qtyMismatch ? "border-error focus:ring-error/10" : "border-outline-variant focus:ring-primary/10", readOnly && "cursor-default")} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Rejected Qty <span className="text-error">*</span></label>
+              <input type="number" min={0} readOnly={readOnly} value={component.rejectedQty ?? ''}
+                onChange={(e) => updateQty('rejectedQty', e.target.value)}
+                className={cn("w-full bg-surface-container-low border rounded-xl p-3 text-sm font-bold outline-none focus:ring-4",
+                  qtyMismatch ? "border-error focus:ring-error/10" : "border-outline-variant focus:ring-primary/10", readOnly && "cursor-default")} />
+            </div>
+          </div>
+
+          {qtyMismatch ? (
+            <div className="flex items-start gap-2 bg-error/10 border border-error/30 rounded-xl px-4 py-3">
+              <AlertTriangle className="w-4 h-4 text-error shrink-0 mt-0.5" />
+              <p className="text-xs font-bold text-error">
+                Accepted Qty ({component.acceptedQty}) + Rejected Qty ({component.rejectedQty}) must equal Received Qty ({component.receivedQty}).
+              </p>
+            </div>
+          ) : component.disposition !== 'Pending' && (
+            <div className={cn(
+              "inline-flex items-center gap-2 px-4 py-2 rounded-xl border-2 text-xs font-black uppercase tracking-widest",
+              component.disposition === 'Accepted' && "bg-success/10 border-success text-success",
+              component.disposition === 'Rejected' && "bg-error/10 border-error text-error",
+              (component.disposition === 'Partially Accepted' || component.disposition === 'Accepted (Concession)') && "bg-warning/10 border-warning text-warning"
+            )}>
+              {component.disposition === 'Accepted' && <CheckCircle2 className="w-4 h-4" />}
+              {component.disposition === 'Rejected' && <XCircle className="w-4 h-4" />}
+              {component.disposition !== 'Accepted' && component.disposition !== 'Rejected' && <AlertTriangle className="w-4 h-4" />}
+              Result: {component.disposition}
             </div>
           )}
+
+          {/* Auto-generated the instant any qty is rejected — never typed by hand. */}
+          <div className="space-y-1">
+            <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Rejection Number (If applicable)</label>
+            <div className={cn(
+              "w-full border rounded-xl p-3 text-sm font-bold tracking-wide",
+              component.rejectionNumber ? "bg-error/5 border-error/30 text-error" : "bg-surface-container-low border-outline-variant text-on-surface-variant"
+            )}>
+              {component.rejectionNumber || 'N/A'}
+            </div>
+          </div>
         </div>
 
         {/* Instrument / serial */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Instrument Used</label>
-            <input type="text" readOnly={readOnly} value={component.instrumentUsed || ''} placeholder="e.g. Vernier Caliper #INST-014"
-              onChange={(e) => onUpdateComponentField({ instrumentUsed: e.target.value })}
-              className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10" />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Serial / Batch Number</label>
-            <input type="text" readOnly={readOnly} value={component.serialNumber || ''} placeholder="e.g. SN-88213"
-              onChange={(e) => onUpdateComponentField({ serialNumber: e.target.value })}
-              className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10" />
+            <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">Measuring Instrument Used</label>
+            {needsInstrument ? (
+              <>
+                <input type="text" list={`instrument-options-${component.id}`} readOnly={readOnly} value={component.instrumentUsed || ''}
+                  placeholder="e.g. GPM-QC-007"
+                  onChange={(e) => onUpdateComponentField({ instrumentUsed: e.target.value })}
+                  onBlur={(e) => { if (e.target.value.trim()) onRegisterInstrument(e.target.value); }}
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10" />
+                <datalist id={`instrument-options-${component.id}`}>
+                  {instruments.map(inst => (
+                    <option key={inst.id} value={inst.instrumentId}>{inst.name ? `${inst.instrumentId} — ${inst.name}` : inst.instrumentId}</option>
+                  ))}
+                </datalist>
+              </>
+            ) : (
+              <div className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold text-on-surface-variant">N/A</div>
+            )}
           </div>
         </div>
 
+        {/* Serial Number — only shown at all when this component is configured as serialized. */}
+        {component.requiresSerialNumber && (
+          <div className="space-y-2">
+            <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest">
+              Serial Number <span className="text-error">*</span>
+            </label>
+            {(component.receivedQty ?? 0) > 1 ? (
+              <div className="space-y-2">
+                {(component.serialNumbers && component.serialNumbers.length > 0 ? component.serialNumbers : ['']).map((sn, idx) => {
+                  const current = component.serialNumbers && component.serialNumbers.length > 0 ? component.serialNumbers : [''];
+                  return (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span className="text-xs font-black text-on-surface-variant w-5 shrink-0">{idx + 1}.</span>
+                      <input type="text" readOnly={readOnly} value={sn} placeholder="Enter Serial Number"
+                        onChange={(e) => {
+                          const next = [...current];
+                          next[idx] = e.target.value;
+                          onUpdateComponentField({ serialNumbers: next, serialNumber: next.filter(Boolean).join(', ') });
+                        }}
+                        className="flex-1 bg-surface-container-low border border-outline-variant rounded-xl p-2.5 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10" />
+                      {!readOnly && current.length > 1 && (
+                        <button type="button" onClick={() => {
+                          const next = current.filter((_, i) => i !== idx);
+                          onUpdateComponentField({ serialNumbers: next, serialNumber: next.filter(Boolean).join(', ') });
+                        }} className="p-2 text-on-surface-variant hover:text-error transition-colors">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {!readOnly && (component.serialNumbers?.length || 1) < (component.receivedQty ?? 0) && (
+                  <button type="button"
+                    onClick={() => onUpdateComponentField({ serialNumbers: [...(component.serialNumbers && component.serialNumbers.length > 0 ? component.serialNumbers : ['']), ''] })}
+                    className="flex items-center gap-2 text-xs font-bold text-primary hover:underline">
+                    <Plus className="w-3.5 h-3.5" /> Add Serial Number
+                  </button>
+                )}
+                <p className="text-[10px] text-on-surface-variant font-medium">
+                  {component.serialNumbers?.filter(s => s.trim()).length || 0} of {component.receivedQty} serial numbers recorded
+                </p>
+              </div>
+            ) : (
+              <input type="text" readOnly={readOnly} value={component.serialNumber || ''} placeholder="Enter Serial Number"
+                onChange={(e) => onUpdateComponentField({ serialNumber: e.target.value })}
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-bold outline-none focus:ring-4 focus:ring-primary/10" />
+            )}
+          </div>
+        )}
+
         <div className="space-y-1.5">
-          <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5"><MessageSquare className="w-3.5 h-3.5" /> Component Remarks</label>
-          <textarea readOnly={readOnly} value={component.remarks || ''} placeholder="Overall remarks for this component (optional)..."
+          <label className="text-[9px] font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5">
+            <MessageSquare className="w-3.5 h-3.5" /> Component Remarks
+            {componentRemarksRequired && <span className="text-error normal-case tracking-normal">· Required</span>}
+          </label>
+          {!readOnly && (
+            <div className="flex flex-wrap gap-1.5">
+              {REMARK_SUGGESTIONS.map(s => (
+                <button key={s} type="button" onClick={() => addRemarkSuggestion(s)}
+                  className="text-[10px] font-bold px-2.5 py-1 rounded-full border border-outline-variant text-on-surface-variant hover:border-primary hover:text-primary transition-colors">
+                  + {s}
+                </button>
+              ))}
+            </div>
+          )}
+          <textarea readOnly={readOnly} value={component.remarks || ''}
+            placeholder={componentRemarksRequired ? 'Explain the failure / mismatch (required)...' : 'Overall remarks for this component (optional)...'}
             onChange={(e) => onUpdateComponentField({ remarks: e.target.value })}
-            className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm font-medium outline-none focus:ring-4 focus:ring-primary/10 resize-none min-h-[72px]" />
+            className={cn(
+              "w-full bg-surface-container-low border rounded-xl p-3 text-sm font-medium outline-none focus:ring-4 focus:ring-primary/10 resize-none min-h-[72px]",
+              componentRemarksRequired && !component.remarks?.trim() ? "border-error/50" : "border-outline-variant"
+            )} />
         </div>
       </div>
 
@@ -1295,6 +2003,7 @@ function ComponentPanel({
         </div>
       ) : (
         <div className="space-y-6">
+          <h4 className="text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em] px-1">Inspection Checklist</h4>
           {sections.map(s => (
             <div key={s.section.id} className="space-y-3">
               <div className="flex items-center gap-2 bg-surface-container-low rounded-xl px-4 py-3 border border-outline-variant">
@@ -1328,12 +2037,29 @@ function ComponentPanel({
         </div>
       )}
 
-      {onSaveComponent && (
-        <button onClick={onSaveComponent} disabled={isSaving}
-          className="btn-press w-full bg-primary hover:brightness-110 text-white py-4 rounded-xl font-black shadow-xl active:scale-95 transition-all uppercase tracking-widest text-sm flex items-center justify-center gap-3 disabled:opacity-50">
-          {isSaving ? <RotateCcw className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-          Save Component &amp; Next
-        </button>
+      {(onSaveDraft || onSaveComponent) && (
+        // On mobile this is a true fixed bottom bar — always reachable while filling a
+        // long checklist, without scrolling to the end — matching the sticky action
+        // button pattern. On desktop (lg+) there's room to spare, so it reverts to a
+        // normal static row at the end of the card, unchanged from before.
+        <div className="fixed bottom-0 inset-x-0 z-30 bg-surface/95 backdrop-blur-md border-t border-outline-variant p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.08)] lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:border-0 lg:shadow-none lg:p-0">
+          <div className="max-w-4xl mx-auto flex flex-col sm:flex-row gap-3">
+            {onSaveDraft && (
+              <button onClick={onSaveDraft} disabled={isSaving}
+                className="btn-press sm:flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-xl border-2 border-outline text-on-surface font-black uppercase tracking-widest text-sm hover:bg-surface-container transition-all active:scale-95 disabled:opacity-50">
+                <Save className="w-5 h-5" />
+                Save Draft
+              </button>
+            )}
+            {onSaveComponent && (
+              <button onClick={onSaveComponent} disabled={isSaving}
+                className="btn-press sm:flex-[2] bg-primary hover:brightness-110 text-white py-4 rounded-xl font-black shadow-xl active:scale-95 transition-all uppercase tracking-widest text-sm flex items-center justify-center gap-3 disabled:opacity-50">
+                {isSaving ? <RotateCcw className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                Save &amp; Next Component
+              </button>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1349,30 +2075,64 @@ function IQCItemRow({
   shaking: boolean;
   setRef: (el: HTMLDivElement | null) => void;
   onUpdateItem: (itemId: string, updates: Partial<ChecklistItem>) => void;
-  onEvidenceBrowse: (itemId: string) => void;
+  onEvidenceBrowse: (itemId: string, mode?: 'capture' | 'upload') => void;
   onRemoveEvidence: (itemId: string, imageId: string) => void;
   onUpdateEvidenceRemark: (itemId: string, imageId: string, remark: string) => void;
   onPreviewImage: (url: string) => void;
 }) {
   const failed = isFailValue(item);
   const showRemarks = item.allowRemarks !== false;
-  const showEvidence = item.type !== 'Media';
+  // "No Image" is a real checkpoint-level choice (set in the template builder) — honor
+  // it by not offering evidence capture at all, not just skipping the Required mark.
+  const showEvidence = item.type !== 'Media' && item.imageEvidencePolicy !== 'None';
+
+  // Accordion: starts open on an unanswered checkpoint (ready to fill), collapsed once
+  // answered, so a long checklist reads as a short scroll of completed summaries on
+  // mobile instead of one giant form. A failed item (or one being jumped to via the
+  // final-submission check) always forces itself open so nothing required is hidden.
+  const [expanded, setExpanded] = useState(() => !isAnswered(item));
+  const isOpen = expanded || failed || shaking;
+
+  // Auto-collapse the moment a one-tap answer type is answered (Pass/Fail, Yes/No,
+  // Checkbox, Dropdown, a captured photo) so the list visibly shrinks as the inspector
+  // works through it. Text/Measurement are excluded — collapsing mid-keystroke while
+  // typing would fight the input; those stay open until the inspector collapses them
+  // (or the initial-mount state handles it next time the checkpoint is opened). A
+  // failed answer ignores this entirely since `isOpen` forces itself open regardless.
+  useEffect(() => {
+    if (ONE_TAP_TYPES.includes(item.type) && isAnswered(item)) setExpanded(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.value]);
 
   return (
     <motion.div ref={setRef} animate={shaking ? { x: [0, -6, 6, -6, 6, 0] } : {}} transition={{ duration: 0.4 }}
       className={cn("bento-card group transition-shadow", shaking && "ring-2 ring-error/60 border-error/30", !shaking && failed && "border-error/40 bg-error/[0.03]")}>
-      <div className="flex items-start gap-4">
+      <button type="button" onClick={() => setExpanded(e => !e)} className="w-full flex items-start gap-4 text-left">
         <span className={cn("w-7 h-7 rounded-full flex items-center justify-center font-black text-xs border-2 shrink-0 uppercase",
           failed ? "bg-error text-white border-error" : isAnswered(item) ? "bg-primary text-white border-primary" : "border-outline text-outline")}>
           {letter}
         </span>
-        <div className="flex-1 space-y-3 min-w-0">
+        <div className="flex-1 min-w-0">
           <h4 className="text-sm font-bold text-on-surface leading-tight flex items-center gap-2 flex-wrap">
             {item.label}
             {item.required && <span className="text-error">*</span>}
+            {/* Real IQC Log wording is often combined ("FUNCTIONAL TEST/VISUAL INSPECTION",
+                a numbered "1. Visual inspection / 2. Function test", etc.) — split it into
+                one badge per recognized type so nothing it names gets lost or merged away. */}
+            {parseCheckTypes(item.checkType).map((t, i) => (
+              <span key={i} className="text-[9px] font-black uppercase tracking-widest text-on-surface-variant bg-surface-container px-2 py-0.5 rounded-full border border-outline-variant">
+                {t}
+              </span>
+            ))}
             {failed && <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-error bg-error/10 border border-error/20 px-2 py-0.5 rounded-full"><XCircle className="w-3 h-3" /> Failed</span>}
           </h4>
+          {!isOpen && <p className="text-xs font-semibold text-on-surface-variant mt-1 truncate">{answerPreview(item)}</p>}
+        </div>
+        <ChevronDown className={cn("w-4 h-4 text-on-surface-variant shrink-0 mt-1 transition-transform", isOpen && "rotate-180")} />
+      </button>
 
+      {isOpen && (
+        <div className="space-y-3 mt-3">
           <div className="bg-surface-container-low p-4 rounded-xl border border-outline-variant">
             {item.type === 'Text' && (
               <textarea value={item.value || ''} readOnly={readOnly} onChange={(e) => onUpdateItem(item.id, { value: e.target.value })}
@@ -1392,7 +2152,7 @@ function IQCItemRow({
                         "btn-press flex-1 px-4 py-3 rounded-xl border-2 font-black transition-all flex items-center justify-center gap-2 min-h-[44px] text-sm",
                         active && isPositive && "bg-success/10 border-success text-success",
                         active && isNegative && "bg-error/10 border-error text-error",
-                        active && !isPositive && !isNegative && "bg-primary/10 border-primary text-primary",
+                        active && !isPositive && !isNegative && "bg-on-surface/10 border-on-surface-variant text-on-surface",
                         !active && "bg-surface border-outline-variant text-on-surface-variant hover:border-outline",
                         readOnly && "cursor-default hover:border-outline-variant"
                       )}>
@@ -1476,70 +2236,148 @@ function IQCItemRow({
                 ) : readOnly ? (
                   <p className="text-xs text-on-surface-variant italic py-4 text-center">No image provided.</p>
                 ) : (
-                  <button onClick={() => onEvidenceBrowse(item.id)} className="w-full border-2 border-dashed border-outline-variant hover:border-primary hover:bg-primary/5 rounded-xl py-8 flex flex-col items-center gap-2 transition-colors">
-                    <ImageIcon className="w-8 h-8 text-outline opacity-30" />
-                    <span className="text-xs font-bold text-on-surface">Tap to add photo</span>
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button onClick={() => onEvidenceBrowse(item.id, 'capture')}
+                      className="w-full border-2 border-dashed border-outline-variant hover:border-primary hover:bg-primary/5 rounded-xl py-8 flex flex-col items-center gap-2 transition-colors">
+                      <Camera className="w-7 h-7 text-outline opacity-40" />
+                      <span className="text-xs font-bold text-on-surface">Capture Photo</span>
+                    </button>
+                    <button onClick={() => onEvidenceBrowse(item.id, 'upload')}
+                      className="w-full border-2 border-dashed border-outline-variant hover:border-primary hover:bg-primary/5 rounded-xl py-8 flex flex-col items-center gap-2 transition-colors">
+                      <Upload className="w-7 h-7 text-outline opacity-40" />
+                      <span className="text-xs font-bold text-on-surface">Upload Photo</span>
+                    </button>
+                  </div>
                 )}
               </div>
             )}
           </div>
 
-          {showRemarks && (
-            <div className="space-y-1.5">
-              <label className="text-[9px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
-                <MessageSquare className="w-3 h-3" /> Remarks
-                {item.requireRemarksOnFail && failed && <span className="text-error">*</span>}
-              </label>
-              {readOnly ? (
-                item.comment ? <p className="text-xs text-on-surface-variant bg-surface-container-low p-2.5 rounded-lg border border-outline-variant/50">{item.comment}</p>
-                  : <p className="text-[11px] text-on-surface-variant/60 italic">No remarks entered.</p>
-              ) : (
-                <textarea value={item.comment || ''} onChange={(e) => onUpdateItem(item.id, { comment: e.target.value })} placeholder="Add a remark (optional)..."
-                  className="w-full bg-surface border border-outline-variant rounded-lg p-2.5 text-xs font-medium focus:border-primary transition-all outline-none resize-none min-h-[52px]" />
-              )}
-            </div>
-          )}
-
-          {showEvidence && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-[9px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
-                  <ImageIcon className="w-3 h-3" /> Evidence
-                  {evidenceRequired(item) && <span className="text-error">*</span>}
-                </span>
-                <span className="text-[9px] font-bold text-on-surface-variant uppercase">{item.images?.length || 0} attached</span>
-              </div>
-              {item.images && item.images.length > 0 && (
-                <div className="grid grid-cols-3 gap-2">
-                  {item.images.map(img => (
-                    <div key={img.id} className="relative group/ev rounded-lg overflow-hidden border border-outline-variant bg-surface">
-                      <button type="button" onClick={() => onPreviewImage(img.dataUrl)} className="block w-full">
-                        <img src={img.dataUrl} alt="evidence" className="w-full h-20 object-cover cursor-zoom-in" />
-                      </button>
-                      <div className="absolute top-1 right-1 flex gap-1 opacity-0 group-hover/ev:opacity-100 transition-opacity">
-                        <button type="button" onClick={() => onPreviewImage(img.dataUrl)} className="bg-black/60 text-white p-1 rounded-full"><ZoomIn className="w-3 h-3" /></button>
-                        {!readOnly && <button type="button" onClick={() => onRemoveEvidence(item.id, img.id)} className="bg-error text-white p-1 rounded-full"><X className="w-3 h-3" /></button>}
-                      </div>
-                      {!readOnly ? (
-                        <input type="text" value={img.remark || ''} onChange={(e) => onUpdateEvidenceRemark(item.id, img.id, e.target.value)} placeholder="Remark..."
-                          className="w-full bg-surface-container-low text-[9px] font-medium px-1.5 py-1 outline-none border-t border-outline-variant" />
-                      ) : img.remark ? (
-                        <p className="w-full bg-surface-container-low text-[9px] font-medium px-1.5 py-1 border-t border-outline-variant text-on-surface-variant">{img.remark}</p>
-                      ) : null}
+          {(() => {
+            const imageGrid = item.images && item.images.length > 0 && (
+              <div className="grid grid-cols-3 gap-2">
+                {item.images.map(img => (
+                  <div key={img.id} className="relative group/ev rounded-lg overflow-hidden border border-outline-variant bg-surface">
+                    <button type="button" onClick={() => onPreviewImage(img.dataUrl)} className="block w-full">
+                      <img src={img.dataUrl} alt="evidence" className="w-full h-20 object-cover cursor-zoom-in" />
+                    </button>
+                    <div className="absolute top-1 right-1 flex gap-1 opacity-0 group-hover/ev:opacity-100 transition-opacity">
+                      <button type="button" onClick={() => onPreviewImage(img.dataUrl)} className="bg-black/60 text-white p-1 rounded-full"><ZoomIn className="w-3 h-3" /></button>
+                      {!readOnly && <button type="button" onClick={() => onRemoveEvidence(item.id, img.id)} className="bg-error text-white p-1 rounded-full"><X className="w-3 h-3" /></button>}
                     </div>
-                  ))}
+                    {!readOnly ? (
+                      <input type="text" value={img.remark || ''} onChange={(e) => onUpdateEvidenceRemark(item.id, img.id, e.target.value)} placeholder="Remark..."
+                        className="w-full bg-surface-container-low text-[9px] font-medium px-1.5 py-1 outline-none border-t border-outline-variant" />
+                    ) : img.remark ? (
+                      <p className="w-full bg-surface-container-low text-[9px] font-medium px-1.5 py-1 border-t border-outline-variant text-on-surface-variant">{img.remark}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            );
+
+            if (failed) {
+              // Failed checkpoints get a single consolidated callout so the inspector sees
+              // exactly what's required to clear the failure, instead of two plain fields.
+              return (
+                <div className="rounded-xl border-2 border-error/40 bg-error/5 p-4 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <XCircle className="w-4 h-4 text-error" />
+                    <span className="text-xs font-black uppercase tracking-widest text-error">Failed Item</span>
+                  </div>
+
+                  {showRemarks && (
+                    <div className="space-y-1.5">
+                      <label className="text-[9px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
+                        <MessageSquare className="w-3 h-3" /> Reason / Remarks
+                        {item.requireRemarksOnFail && <span className="text-error normal-case tracking-normal">· Required</span>}
+                      </label>
+                      {readOnly ? (
+                        item.comment ? <p className="text-xs text-on-surface-variant bg-surface-container-low p-2.5 rounded-lg border border-outline-variant/50">{item.comment}</p>
+                          : <p className="text-[11px] text-on-surface-variant/60 italic">No remarks entered.</p>
+                      ) : (
+                        <textarea value={item.comment || ''} onChange={(e) => onUpdateItem(item.id, { comment: e.target.value })}
+                          placeholder={item.requireRemarksOnFail ? 'Explain the failure (required)...' : 'Add a remark (optional)...'}
+                          className={cn("w-full bg-surface border rounded-lg p-2.5 text-xs font-medium focus:border-primary transition-all outline-none resize-none min-h-[52px]",
+                            item.requireRemarksOnFail && !item.comment?.trim() ? "border-error/50" : "border-outline-variant")} />
+                      )}
+                    </div>
+                  )}
+
+                  {showEvidence && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[9px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
+                          <ImageIcon className="w-3 h-3" /> Photo Evidence
+                          {evidenceRequired(item) && <span className="text-error normal-case tracking-normal">· Required</span>}
+                        </span>
+                        <span className="text-[9px] font-bold text-on-surface-variant uppercase">{item.images?.length || 0} attached</span>
+                      </div>
+                      {imageGrid}
+                      {!readOnly && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <button onClick={() => onEvidenceBrowse(item.id, 'capture')}
+                            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border-2 border-dashed border-error/40 hover:border-error hover:bg-error/5 transition-colors text-[11px] font-bold text-error">
+                            <Camera className="w-3.5 h-3.5" /> Capture Photo
+                          </button>
+                          <button onClick={() => onEvidenceBrowse(item.id, 'upload')}
+                            className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border-2 border-dashed border-error/40 hover:border-error hover:bg-error/5 transition-colors text-[11px] font-bold text-error">
+                            <Upload className="w-3.5 h-3.5" /> Upload Photo
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              )}
-              {!readOnly && (
-                <button onClick={() => onEvidenceBrowse(item.id)} className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border-2 border-dashed border-outline-variant hover:border-primary hover:bg-primary/5 transition-colors text-[11px] font-bold text-on-surface-variant">
-                  <Plus className="w-3.5 h-3.5" /> Add Photo
-                </button>
-              )}
-            </div>
-          )}
+              );
+            }
+
+            return (
+              <>
+                {showRemarks && (
+                  <div className="space-y-1.5">
+                    <label className="text-[9px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
+                      <MessageSquare className="w-3 h-3" /> Remarks
+                    </label>
+                    {readOnly ? (
+                      item.comment ? <p className="text-xs text-on-surface-variant bg-surface-container-low p-2.5 rounded-lg border border-outline-variant/50">{item.comment}</p>
+                        : <p className="text-[11px] text-on-surface-variant/60 italic">No remarks entered.</p>
+                    ) : (
+                      <textarea value={item.comment || ''} onChange={(e) => onUpdateItem(item.id, { comment: e.target.value })} placeholder="Add a remark (optional)..."
+                        className="w-full bg-surface border border-outline-variant rounded-lg p-2.5 text-xs font-medium focus:border-primary transition-all outline-none resize-none min-h-[52px]" />
+                    )}
+                  </div>
+                )}
+
+                {showEvidence && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[9px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
+                        <ImageIcon className="w-3 h-3" /> Evidence
+                        {evidenceRequired(item) && <span className="text-error">*</span>}
+                      </span>
+                      <span className="text-[9px] font-bold text-on-surface-variant uppercase">{item.images?.length || 0} attached</span>
+                    </div>
+                    {imageGrid}
+                    {!readOnly && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button onClick={() => onEvidenceBrowse(item.id, 'capture')}
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border-2 border-dashed border-outline-variant hover:border-primary hover:bg-primary/5 transition-colors text-[11px] font-bold text-on-surface-variant">
+                          <Camera className="w-3.5 h-3.5" /> Capture Photo
+                        </button>
+                        <button onClick={() => onEvidenceBrowse(item.id, 'upload')}
+                          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border-2 border-dashed border-outline-variant hover:border-primary hover:bg-primary/5 transition-colors text-[11px] font-bold text-on-surface-variant">
+                          <Upload className="w-3.5 h-3.5" /> Upload Photo
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
-      </div>
+      )}
     </motion.div>
   );
 }

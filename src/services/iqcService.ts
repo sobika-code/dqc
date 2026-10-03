@@ -83,6 +83,13 @@ export const iqcService = {
     const inspections = localDb.readCollection<IQCInspection>(COLLECTION_NAME);
     const index = inspections.findIndex(i => i.id === id);
     if (index === -1) throw new Error('IQC inspection not found');
+    // Hard enforcement, not just a UI convention: once Approved, this record is
+    // permanent. The UI already prevents reaching this call for an Approved
+    // inspection (everything opens read-only, every action gated to Draft/Rework),
+    // but this is the one place that guarantees it can never slip through.
+    if (inspections[index].status === 'Approved') {
+      throw new Error('This IQC inspection is Approved and is a permanent record — it cannot be edited.');
+    }
     inspections[index] = { ...inspections[index], ...updates, updatedAt: new Date().toISOString() };
     localDb.writeCollection(COLLECTION_NAME, inspections);
     return inspections[index];
@@ -102,9 +109,14 @@ export const iqcService = {
     const inspection = await this.getIQCInspection(id);
     if (!inspection) throw new Error('IQC inspection not found');
 
-    const isReviewDecision = status === 'Approved' || status === 'Rejected';
+    const isReviewDecision = status === 'Approved' || status === 'Rejected' || status === 'Rework';
     const updates: Partial<IQCInspection> = {
       status,
+      ...(status === 'Submitted' ? {
+        submittedBy: currentUser.uid,
+        submittedByName: currentUser.displayName || undefined,
+        submittedAt: new Date().toISOString(),
+      } : {}),
       ...(isReviewDecision ? {
         reviewedBy: currentUser.uid,
         reviewedByName: currentUser.displayName || undefined,
@@ -129,11 +141,13 @@ export const iqcService = {
         'Submitted',
         inspection.projectId
       );
-    } else if (status === 'Approved' || status === 'Rejected') {
+    } else if (status === 'Approved' || status === 'Rejected' || status === 'Rework') {
       await notificationService.notify(
         inspection.createdBy,
-        `IQC Inspection ${status}`,
-        `${inspection.inspectionCode} has been ${status.toLowerCase()}.`,
+        status === 'Rework' ? 'IQC Inspection Returned' : `IQC Inspection ${status}`,
+        status === 'Rework'
+          ? `${inspection.inspectionCode} was returned for correction.`
+          : `${inspection.inspectionCode} has been ${status.toLowerCase()}.`,
         status,
         inspection.projectId
       );

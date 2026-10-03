@@ -56,7 +56,7 @@ function AppShell() {
       case 'IQCCreate':
         return <IQCHub onPageChange={handlePageChange} initialMode="create" />;
       case 'IQCActive':
-        return <IQCHub onPageChange={handlePageChange} initialFilter="Draft" />;
+        return <IQCHub onPageChange={handlePageChange} initialFilter="All" />;
       case 'IQCPendingReview':
         return <IQCHub onPageChange={handlePageChange} initialFilter="Submitted" />;
       case 'IQCRecords':

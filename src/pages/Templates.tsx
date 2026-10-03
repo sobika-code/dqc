@@ -35,7 +35,8 @@ import {
   Copy,
   SlidersHorizontal,
   Ruler,
-  XCircle
+  XCircle,
+  Archive
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { templateService } from '@/src/services/templateService';
@@ -45,7 +46,7 @@ import { currentUser } from '@/src/lib/session';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion';
 import { toast } from '@/src/lib/toast';
 import Dropdown from '@/src/components/ui/Dropdown';
-import { genId, toLetter, countCheckpoints, groupChecklistItems, pluralize } from '@/src/lib/checklistHierarchy';
+import { genId, toLetter, countCheckpoints, groupChecklistItems, pluralize, parseCheckTypes } from '@/src/lib/checklistHierarchy';
 import { formatRevision } from '@/src/lib/versioning';
 
 type ViewMode = 'list' | 'editor';
@@ -94,7 +95,9 @@ export default function Templates() {
       items: [],
       status: 'Draft',
       revisionNumber: 0,
-      moduleType: 'IPQC',
+      // Defaults straight to IQC while this build is IQC-only (see Module toggle below,
+      // which hides the IPQC option for new templates the same way).
+      moduleType: 'IQC',
     });
     setIsLockedView(false);
     setRevisingFrom(null);
@@ -107,7 +110,7 @@ export default function Templates() {
     // with a "Create New Revision" action instead of the editable form, so
     // existing inspections that reference this exact revision can never be
     // silently altered by editing it in place.
-    setIsLockedView(template.status === 'Published');
+    setIsLockedView(template.status === 'Published' || template.status === 'Obsolete');
     setRevisingFrom(null);
     setViewMode('editor');
   };
@@ -124,6 +127,21 @@ export default function Templates() {
     const { id, createdAt, updatedAt, ...draft } = original;
     setEditingTemplate({ ...draft, status: 'Draft' });
     setIsLockedView(false);
+  };
+
+  /**
+   * Obsolete is a one-way deprecation, not a delete: the record (and every
+   * past inspection that referenced it) is untouched and still viewable, it
+   * just drops out of every "Published templates" list a new inspection
+   * could pick it from — see the IQC template dropdown and BOM component
+   * selection screen in IQCHub.tsx, both of which only consider 'Published'.
+   */
+  const handleMarkObsolete = async (template: Template) => {
+    if (!confirm(`Mark "${template.name}" (${template.revision || formatRevision(template.revisionNumber ?? 0)}) as obsolete? It will no longer be usable for new inspections.`)) return;
+    await templateService.updateStatus(template.id, 'Obsolete');
+    toast.success('Template marked obsolete', template.name);
+    setEditingTemplate({ ...template, status: 'Obsolete' });
+    fetchData();
   };
 
   const handleDelete = async (id: string, name: string) => {
@@ -417,7 +435,9 @@ export default function Templates() {
         </div>
 
         <div className="flex items-center gap-2">
-          {(['All', 'IPQC', 'IQC'] as const).map(m => (
+          {/* IPQC filter hidden while this build is IQC-only — "All" still covers any
+              legacy IPQC templates already in storage, it's just not a dedicated tab. */}
+          {(['All', 'IQC'] as const).map(m => (
             <button
               key={m}
               onClick={() => setModuleFilter(m)}
@@ -451,11 +471,13 @@ export default function Templates() {
                   </div>
                   <div className={cn(
                     "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border",
-                    t.status === 'Published' ? "bg-green-50 text-green-700 border-green-100" : "bg-primary/5 text-primary border-primary/10"
+                    t.status === 'Published' ? "bg-green-50 text-green-700 border-green-100"
+                      : t.status === 'Obsolete' ? "bg-outline/10 text-outline border-outline/20"
+                      : "bg-primary/5 text-primary border-primary/10"
                   )}>
                     {t.status}
                   </div>
-                  {t.status === 'Published' && (
+                  {(t.status === 'Published' || t.status === 'Obsolete') && (
                     <div className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border bg-surface-container-low text-on-surface-variant border-outline-variant">
                       {t.revision || formatRevision(t.revisionNumber ?? 0)}
                     </div>
@@ -577,27 +599,46 @@ export default function Templates() {
             <div>
               <div className="flex items-center gap-3 flex-wrap">
                 <h2 className="text-3xl font-black text-on-surface tracking-tighter">{editingTemplate.name}</h2>
-                <span className="bg-success/10 text-success px-3 py-1 rounded-full text-xs font-black uppercase tracking-widest border border-success/20">
-                  {editingTemplate.revision || formatRevision(editingTemplate.revisionNumber ?? 0)} &middot; Published
+                <span className={cn(
+                  "px-3 py-1 rounded-full text-xs font-black uppercase tracking-widest border",
+                  editingTemplate.status === 'Obsolete' ? "bg-outline/10 text-outline border-outline/20" : "bg-success/10 text-success border-success/20"
+                )}>
+                  {editingTemplate.revision || formatRevision(editingTemplate.revisionNumber ?? 0)} &middot; {editingTemplate.status}
                 </span>
               </div>
-              <p className="text-on-surface-variant font-medium">Locked, published revision — view only.</p>
+              <p className="text-on-surface-variant font-medium">
+                {editingTemplate.status === 'Obsolete'
+                  ? 'Obsolete — cannot be used for new inspections. View only.'
+                  : 'Locked, published revision — view only.'}
+              </p>
             </div>
           </div>
-          <button
-            onClick={handleStartNewRevision}
-            className="bg-primary hover:brightness-110 text-white px-6 py-3 rounded-xl font-black flex items-center gap-2 transition-all shadow-lg text-sm uppercase tracking-widest shrink-0"
-          >
-            <History className="w-4 h-4" />
-            Create New Revision
-          </button>
+          <div className="flex gap-3 shrink-0">
+            {editingTemplate.status === 'Published' && (
+              <button
+                onClick={() => handleMarkObsolete(editingTemplate as Template)}
+                className="border border-outline-variant text-on-surface-variant hover:bg-surface-container px-6 py-3 rounded-xl font-black flex items-center gap-2 transition-all text-sm uppercase tracking-widest"
+              >
+                <Archive className="w-4 h-4" />
+                Mark Obsolete
+              </button>
+            )}
+            <button
+              onClick={handleStartNewRevision}
+              className="bg-primary hover:brightness-110 text-white px-6 py-3 rounded-xl font-black flex items-center gap-2 transition-all shadow-lg text-sm uppercase tracking-widest"
+            >
+              <History className="w-4 h-4" />
+              Create New Revision
+            </button>
+          </div>
         </div>
 
         <div className="bg-warning/5 border border-warning/20 rounded-2xl p-4 flex items-start gap-3 text-warning">
           <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
           <p className="text-sm font-bold">
-            Published templates cannot be edited directly — inspections already created from this exact revision
-            permanently reference it. To make changes, create a new revision; the current one stays intact.
+            {editingTemplate.status === 'Obsolete'
+              ? 'This template is obsolete and can no longer be assigned to a BOM component or used to start a new inspection. Inspections already created from it keep working exactly as before — this record itself is still permanent.'
+              : 'Published templates cannot be edited directly — inspections already created from this exact revision permanently reference it. To make changes, create a new revision; the current one stays intact.'}
           </p>
         </div>
 
@@ -621,6 +662,46 @@ export default function Templates() {
                   <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Category</span>
                   <p className="text-sm font-bold text-on-surface">{editingTemplate.category}</p>
                 </div>
+                {editingTemplate.moduleType === 'IQC' && (
+                  <>
+                    {editingTemplate.iqcItemCode && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Item Code</span>
+                        <p className="text-sm font-bold text-on-surface">{editingTemplate.iqcItemCode}</p>
+                      </div>
+                    )}
+                    {editingTemplate.iqcComponentName && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Component</span>
+                        <p className="text-sm font-bold text-on-surface">{editingTemplate.iqcComponentName}</p>
+                      </div>
+                    )}
+                    {editingTemplate.iqcUom && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">UOM</span>
+                        <p className="text-sm font-bold text-on-surface">{editingTemplate.iqcUom}</p>
+                      </div>
+                    )}
+                    {editingTemplate.iqcSpecification && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">BOM Specification</span>
+                        <p className="text-sm font-bold text-on-surface">{editingTemplate.iqcSpecification}</p>
+                      </div>
+                    )}
+                    {editingTemplate.iqcProjectName && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Product / Project</span>
+                        <p className="text-sm font-bold text-on-surface">{editingTemplate.iqcProjectName}</p>
+                      </div>
+                    )}
+                    {editingTemplate.iqcBomRevision && (
+                      <div className="flex flex-col gap-1">
+                        <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">BOM Revision</span>
+                        <p className="text-sm font-bold text-on-surface">{editingTemplate.iqcBomRevision}</p>
+                      </div>
+                    )}
+                  </>
+                )}
                 {editingTemplate.description && (
                   <div className="col-span-full flex flex-col gap-1">
                     <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Description</span>
@@ -757,7 +838,9 @@ export default function Templates() {
               <div className="col-span-full flex flex-col gap-2">
                 <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Module</label>
                 <div className="flex gap-2">
-                  {(['IPQC', 'IQC'] as const).map(m => (
+                  {/* IPQC is only offered here for an existing IPQC draft already being edited —
+                      hidden as a choice for new templates while this build is IQC-only. */}
+                  {(editingTemplate?.moduleType === 'IPQC' ? (['IPQC', 'IQC'] as const) : (['IQC'] as const)).map(m => (
                     <button
                       key={m}
                       type="button"
@@ -1144,6 +1227,9 @@ function ProtocolStructureView({ items }: { items: ChecklistItem[] }) {
             return <Icon className="w-3.5 h-3.5" />;
           })()}
           <span>{responseTypeLabel(item.type)}</span>
+          {parseCheckTypes(item.checkType).map((t, i) => (
+            <span key={i} className="text-on-surface-variant font-extrabold text-[9px] uppercase tracking-wider bg-surface-container px-1.5 py-0.5 rounded border border-outline-variant">{t}</span>
+          ))}
           {item.required && <span className="text-red-500 font-extrabold text-[9px] uppercase tracking-wider ml-1 bg-red-500/10 px-1.5 py-0.5 rounded border border-red-500/10">* Required</span>}
           {item.requireRemarksOnFail && <span className="text-error font-extrabold text-[9px] uppercase tracking-wider bg-error/10 px-1.5 py-0.5 rounded border border-error/10">Remarks on Fail</span>}
           {item.imageEvidencePolicy && item.imageEvidencePolicy !== 'None' && (
@@ -1656,15 +1742,12 @@ function IQCTemplateEditor({
             <div className="flex flex-col gap-2">
               <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Module</label>
               <div className="flex gap-2">
-                {(['IPQC', 'IQC'] as const).map(m => (
-                  <button key={m} type="button" onClick={() => updateField({ moduleType: m })}
-                    className={cn(
-                      "flex-1 px-4 py-3 rounded-xl border-2 text-sm font-black uppercase tracking-widest transition-all",
-                      m === 'IQC' ? "bg-primary/10 border-primary text-primary" : "bg-surface-container-low border-outline-variant text-on-surface-variant hover:border-outline"
-                    )}>
-                    {m === 'IPQC' ? 'IPQC (In-Process)' : 'IQC (Incoming)'}
-                  </button>
-                ))}
+                {/* This editor only ever renders for moduleType IQC already, and IPQC isn't
+                    offered as a module to switch into while this build is IQC-only. */}
+                <button type="button" disabled
+                  className="flex-1 px-4 py-3 rounded-xl border-2 text-sm font-black uppercase tracking-widest bg-primary/10 border-primary text-primary cursor-default">
+                  IQC (Incoming)
+                </button>
               </div>
             </div>
 

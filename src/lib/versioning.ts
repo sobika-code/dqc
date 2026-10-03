@@ -38,3 +38,30 @@ export function generateIQCCode(existingCodesThisYear: number): string {
   const sequence = String(existingCodesThisYear + 1).padStart(4, '0');
   return `IQC-${year}-${sequence}`;
 }
+
+/** "Medical" -> "MD", "Cleantech" -> "CL" — first letter + first following consonant. */
+export function divisionCode(division: string): string {
+  const letters = division.toUpperCase().replace(/[^A-Z]/g, '');
+  if (!letters) return 'GN';
+  const first = letters[0];
+  const rest = letters.slice(1);
+  const nextConsonant = [...rest].find(ch => !'AEIOU'.includes(ch));
+  const second = nextConsonant || rest[0] || first;
+  return (first + second).slice(0, 2);
+}
+
+/**
+ * e.g. "QC-PD-MD-RJN-2026-001" — assigned automatically the instant any
+ * quantity is rejected on an IQC component; the inspector never types it.
+ */
+export function generateRejectionNumber(division: string, existingNumbersThisYear: number): string {
+  const year = new Date().getFullYear();
+  const sequence = String(existingNumbersThisYear + 1).padStart(3, '0');
+  return `QC-PD-${divisionCode(division)}-RJN-${year}-${sequence}`;
+}
+
+/** The fixed, year-scoped prefix a generated rejection number for this division will share — used to count existing ones. */
+export function rejectionNumberPrefix(division: string): string {
+  const year = new Date().getFullYear();
+  return `QC-PD-${divisionCode(division)}-RJN-${year}-`;
+}

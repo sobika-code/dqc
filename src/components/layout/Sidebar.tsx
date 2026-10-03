@@ -5,14 +5,10 @@ import {
   Users,
   Settings,
   LayoutDashboard,
-  ShieldCheck,
   ClipboardCheck,
-  ClipboardList,
   PackageSearch,
   PlusCircle,
   Activity,
-  Clock,
-  Archive,
   LogOut,
   ChevronLeft
 } from 'lucide-react';
@@ -28,23 +24,31 @@ interface SidebarProps {
   onPageChange: (page: PageType) => void;
 }
 
+// IPQC's own dedicated "Active Inspections" (Checklists) and "Inspection Records"
+// (Records) entries are intentionally left out of the nav while this build is IQC-only
+// — per the user's request to hide IPQC from the UI without deleting its code/data.
+// "Inspection Templates" stays: it's shared infrastructure the IQC Component Template
+// Builder lives inside, not an IPQC-only screen.
 const topNavItems: { label: string; icon: any; page: PageType }[] = [
   { label: 'Home', icon: LayoutDashboard, page: 'Dashboard' },
   { label: 'Inspection Templates', icon: FileText, page: 'Templates' },
-  { label: 'Active Inspections', icon: ClipboardList, page: 'Checklists' },
-  { label: 'Inspection Records', icon: ShieldCheck, page: 'Records' },
 ];
 
-// IQC is a separate module from IPQC above — its own sidebar tree, not a
-// single flat link, so each route lands directly in the right mode/filter.
+// IQC is a separate module from IPQC above. "Active Inspections" / "Pending
+// Review" / "Completed Records" used to be three separate nav links that all
+// opened the same IQC Home screen (just pre-filtered) — consolidated into one
+// "Inspections" entry; the All/Active/Pending/Completed filter tabs live on
+// that one screen now (IQCActive still routes there, defaulting to "All").
 const iqcNavItems: { label: string; icon: any; page: PageType }[] = [
   { label: 'Create Inspection', icon: PlusCircle, page: 'IQCCreate' },
-  { label: 'Active Inspections', icon: Activity, page: 'IQCActive' },
-  { label: 'Pending Review', icon: Clock, page: 'IQCPendingReview' },
-  { label: 'Completed Records', icon: Archive, page: 'IQCRecords' },
+  { label: 'Inspections', icon: Activity, page: 'IQCActive' },
 ];
 
-const IQC_PAGES: PageType[] = iqcNavItems.map(i => i.page);
+// Every page the IQC module can land on, for collapsed-sidebar highlighting —
+// kept independent of iqcNavItems since IQCPendingReview/IQCRecords are still
+// valid deep-link targets (e.g. from search) even though they're no longer
+// separate nav entries.
+const IQC_PAGES: PageType[] = ['IQCCreate', 'IQCActive', 'IQCPendingReview', 'IQCRecords'];
 
 const bottomNavItems: { label: string; icon: any; page: PageType }[] = [
   { label: 'Projects', icon: Briefcase, page: 'Projects' },

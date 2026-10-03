@@ -57,7 +57,7 @@ export interface Project {
   createdAt: string;
 }
 
-export type WorkflowStatus = 'Draft' | 'Submitted' | 'Review' | 'Approved' | 'Rejected' | 'Rework' | 'Published';
+export type WorkflowStatus = 'Draft' | 'Submitted' | 'Review' | 'Approved' | 'Rejected' | 'Rework' | 'Published' | 'Obsolete';
 
 export interface TemplateVersion {
   id: string;
@@ -249,6 +249,7 @@ export interface BOMComponent {
   templateId?: string;  // approved IQC Template.id for THIS component — determines its checklist fields
   defaultQty?: number;
   order?: number;
+  requiresSerialNumber?: boolean; // whether this component is serialized — governs the IQC Log "Serial Number" field's visibility
 }
 
 export type BOMStatus = 'Draft' | 'Published';
@@ -266,7 +267,7 @@ export interface BOM {
   updatedAt: string;
 }
 
-export type QuantityDisposition = 'Pending' | 'Accepted' | 'Rejected' | 'Accepted (Concession)';
+export type QuantityDisposition = 'Pending' | 'Accepted' | 'Rejected' | 'Partially Accepted' | 'Accepted (Concession)';
 
 /**
  * One component's inspection within a larger IQCInspection — one row of the
@@ -291,13 +292,14 @@ export interface IQCComponentInspection {
   templateRevision?: string; // frozen at creation — later template revisions never retroactively change this
   items: ChecklistItem[];    // deep-copied from the linked template at creation time — the "Inspection Details"
   receivedQty?: number;
-  inspectedQty?: number;
   acceptedQty?: number;
   rejectedQty?: number;
   rejectionNumber?: string; // IQC Log "Rejection Number (If applicable)"
   disposition: QuantityDisposition;
   instrumentUsed?: string;
-  serialNumber?: string;
+  requiresSerialNumber?: boolean; // snapshotted from the BOM component at creation time
+  serialNumber?: string;          // IQC Log "Serial Number (If Applicable)" — kept in sync as a join of serialNumbers below
+  serialNumbers?: string[];       // one entry per received unit, when requiresSerialNumber and Received Qty > 1
   remarks?: string;
   status: 'Pending' | 'In Progress' | 'Completed';
   updatedAt: string;
@@ -320,9 +322,27 @@ export interface IQCInspection {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  // Submission audit trail — captured automatically the moment "Submit for Review"
+  // succeeds (status -> 'Submitted'); never user-entered, never editable.
+  submittedBy?: string;      // inspector's user ID (uid)
+  submittedByName?: string;  // inspector's display name, frozen at submission time
+  submittedAt?: string;      // ISO timestamp — source of both submission date and time
   reviewedBy?: string;
   reviewedByName?: string;
   reviewedAt?: string;
+}
+
+/**
+ * A registered measuring/test instrument an inspector can select against a
+ * dimensional or functional checkpoint — e.g. "GPM-QC-007" (a calibrated
+ * vernier caliper). Deliberately minimal: this is a lightweight, growable
+ * selector list, not a full calibration/asset management module.
+ */
+export interface Instrument {
+  id: string;
+  instrumentId: string; // e.g. "GPM-QC-007" — what gets displayed/selected
+  name?: string;         // e.g. "Digital Vernier Caliper"
+  createdAt: string;
 }
 
 export type PageType =
