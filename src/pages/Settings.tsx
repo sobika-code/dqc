@@ -15,12 +15,13 @@ import {
   CheckCircle2
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
+import BackButton from '@/src/components/ui/BackButton';
 import { currentUser, setSession, useCurrentUser } from '@/src/lib/session';
 import { authService } from '@/src/lib/auth';
 import { getSavedPalette, getSavedMode, applyTheme, PALETTES } from '../lib/theme';
 import Avatar from '@/src/components/ui/Avatar';
 
-export default function Settings() {
+export default function Settings({ onBack }: { onBack?: () => void }) {
   const [currentPalette, setCurrentPalette] = React.useState(getSavedPalette());
   const [currentMode, setCurrentMode] = React.useState(getSavedMode());
   const [isSaved, setIsSaved] = React.useState(false);
@@ -77,10 +78,14 @@ export default function Settings() {
   const email = user?.email || 'alex.rivera@enterprise-suite.com';
 
   return (
-    <div className="space-y-10">
-      <div>
-        <h1 className="text-2xl font-bold text-on-surface">Settings</h1>
-        <p className="text-sm text-on-surface-variant font-medium mt-1">Manage your account, appearance, and preferences.</p>
+    <div className="space-y-10 animate-in fade-in slide-in-from-left-4 duration-200 ease-out">
+      {onBack && <BackButton onClick={onBack} />}
+      <div className="flex items-center gap-4">
+        <span className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shrink-0"><Sliders className="w-7 h-7" /></span>
+        <div>
+          <h1 className="text-3xl font-black text-on-surface tracking-tighter">Settings</h1>
+          <p className="text-on-surface-variant font-medium">Manage your account, appearance, and preferences.</p>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
@@ -254,9 +259,7 @@ export default function Settings() {
             </div>
             <div className="space-y-4">
               {[
-                { label: 'Email Digests', checked: true },
                 { label: 'Real-time Alerts', checked: true },
-                { label: 'Activity Reports', checked: false },
               ].map((notif, k) => (
                 <label key={k} className="flex items-center justify-between group cursor-pointer">
                   <span className="text-sm font-bold text-on-surface group-hover:text-primary transition-colors">{notif.label}</span>

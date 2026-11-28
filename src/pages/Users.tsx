@@ -14,17 +14,31 @@ import {
   CheckCircle2,
   X,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
+  Shield,
+  ShieldCheck,
+  ShieldAlert,
+  Award,
+  Cpu,
+  Mail,
+  User as UserIcon,
+  Copy,
+  Check,
+  Eye,
+  Lock,
+  Calendar,
+  Layers,
+  ArrowRight
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
+import BackButton from '@/src/components/ui/BackButton';
 import { User, Role } from '@/src/types';
 import { userService } from '../services/userService';
 import { authService } from '@/src/lib/auth';
-import { SkeletonRow } from '@/src/components/ui/Skeleton';
 import Avatar from '@/src/components/ui/Avatar';
 import { toast } from '@/src/lib/toast';
 
-export default function Users() {
+export default function Users({ onBack }: { onBack?: () => void }) {
   const [users, setUsers] = useState<User[]>([]);
   const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
@@ -32,7 +46,10 @@ export default function Users() {
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState<'All' | 'Admins' | 'Standard'>('All');
+  const [activeTab, setActiveTab] = useState<'All' | 'Admins'>('All');
+
+  // User Detail View state
+  const [viewingUser, setViewingUser] = useState<User | null>(null);
 
   // Users modal state
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -45,6 +62,7 @@ export default function Users() {
 
   // Credentials modal (shown after inviting a new user or resetting a password)
   const [credentialResult, setCredentialResult] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [copiedPassword, setCopiedPassword] = useState(false);
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -60,6 +78,12 @@ export default function Users() {
       ]);
       setUsers(fetchedUsers);
       setRoles(fetchedRoles);
+      
+      // Update viewing user if open
+      if (viewingUser) {
+        const updated = fetchedUsers.find(u => u.id === viewingUser.id);
+        if (updated) setViewingUser(updated);
+      }
     } catch (err: any) {
       console.error('Error fetching users and roles:', err);
       setErrorMsg('Failed to synchronize and stream real-time workspace access logs.');
@@ -75,13 +99,110 @@ export default function Users() {
   // Compute stats dynamically from the real-time user database
   const totalUsersCount = users.length;
   const superAdminsCount = users.filter(u => u.role.toLowerCase().includes('admin')).length;
+  const standardUsersCount = users.filter(u => !u.role.toLowerCase().includes('admin')).length;
   const suspendedCount = users.filter(u => u.status === 'Suspended').length;
 
   const stats = [
-    { label: 'Total Workspace Members', value: String(totalUsersCount), change: 'Synchronized live', icon: UsersIcon, color: 'text-primary', bg: 'bg-primary/10' },
-    { label: 'Authorized Admins', value: String(superAdminsCount), change: 'Active now', icon: UserCheck, color: 'text-secondary', bg: 'bg-secondary-container/20' },
-    { label: 'Suspended Accounts', value: String(suspendedCount), change: 'Requires compliance review', icon: UserX, color: 'text-red-500', bg: 'bg-red-50' },
+    {
+      label: 'Total Members',
+      value: String(totalUsersCount),
+      subtext: 'Directory members',
+      icon: UsersIcon,
+      color: 'text-primary',
+      bg: 'bg-primary/10',
+      border: 'border-primary/20',
+      live: true
+    },
+    {
+      label: 'Authorized Admins',
+      value: String(superAdminsCount),
+      subtext: 'Super & System Admins',
+      icon: UserCheck,
+      color: 'text-secondary',
+      bg: 'bg-secondary-container/20',
+      border: 'border-secondary/20',
+      live: false
+    },
+    {
+      label: 'Suspended Accounts',
+      value: String(suspendedCount),
+      subtext: suspendedCount > 0 ? 'Requires compliance review' : 'All accounts active & verified',
+      icon: UserX,
+      color: suspendedCount > 0 ? 'text-rose-600' : 'text-on-surface-variant',
+      bg: suspendedCount > 0 ? 'bg-rose-500/10' : 'bg-surface-container',
+      border: suspendedCount > 0 ? 'border-rose-500/20' : 'border-outline-variant/40',
+      live: false
+    },
   ];
+
+  // Helper for dynamic role badge styling and icon
+  const getRoleBadgeConfig = (roleName: string) => {
+    const normalized = (roleName || '').toLowerCase();
+    if (normalized.includes('super admin')) {
+      return {
+        icon: ShieldAlert,
+        badgeStyle: 'bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/25'
+      };
+    }
+    if (normalized.includes('admin')) {
+      return {
+        icon: ShieldCheck,
+        badgeStyle: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/25'
+      };
+    }
+    if (normalized.includes('head') || normalized.includes('manager') || normalized.includes('lead')) {
+      return {
+        icon: Award,
+        badgeStyle: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/25'
+      };
+    }
+    if (normalized.includes('engineer')) {
+      return {
+        icon: Cpu,
+        badgeStyle: 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/25'
+      };
+    }
+    if (normalized.includes('inspector')) {
+      return {
+        icon: Shield,
+        badgeStyle: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25'
+      };
+    }
+    return {
+      icon: UserIcon,
+      badgeStyle: 'bg-surface-container text-on-surface-variant border-outline-variant/60'
+    };
+  };
+
+  // Helper for status badge styling
+  const getStatusBadgeConfig = (status: User['status']) => {
+    switch (status) {
+      case 'Active':
+        return {
+          label: 'Active',
+          dotClass: 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]',
+          badgeClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20'
+        };
+      case 'Offline':
+        return {
+          label: 'Offline',
+          dotClass: 'bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]',
+          badgeClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
+        };
+      case 'Suspended':
+        return {
+          label: 'Suspended',
+          dotClass: 'bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]',
+          badgeClass: 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20'
+        };
+      default:
+        return {
+          label: status || 'Unknown',
+          dotClass: 'bg-slate-400',
+          badgeClass: 'bg-surface-container text-on-surface-variant border-outline-variant/40'
+        };
+    }
+  };
 
   // Open modal config for User Invite or Edit
   const handleOpenUserModal = (user?: User) => {
@@ -133,6 +254,9 @@ export default function Users() {
         setCredentialResult({ name: newUserName, email: newUserEmail, password: tempPassword });
       } else {
         toast.success('User updated', `${newUserName}'s profile was saved.`);
+        if (viewingUser?.id === finalId) {
+          setViewingUser(userToSave);
+        }
       }
     } catch (err) {
       console.error(err);
@@ -150,6 +274,14 @@ export default function Users() {
     setCredentialResult({ name: user.name, email: user.email, password: tempPassword });
   };
 
+  // Copy password to clipboard
+  const handleCopyPassword = (pwd: string) => {
+    navigator.clipboard.writeText(pwd);
+    setCopiedPassword(true);
+    toast.success('Password copied', 'Temporary password copied to clipboard.');
+    setTimeout(() => setCopiedPassword(false), 2000);
+  };
+
   // Delete a user permanently, including their login credentials
   const handleDeleteUser = async (id: string) => {
     const target = users.find(u => u.id === id);
@@ -159,6 +291,9 @@ export default function Users() {
       await userService.deleteUser(id);
       authService.removeCredentials(id);
       toast.success('User removed', target ? `${target.name} was removed from the workspace.` : undefined);
+      if (viewingUser?.id === id) {
+        setViewingUser(null);
+      }
       await loadData();
     } catch (err) {
       console.error(err);
@@ -211,16 +346,13 @@ export default function Users() {
     if (activeTab === 'Admins') {
       return usr.role.toLowerCase().includes('admin');
     }
-    if (activeTab === 'Standard') {
-      return !usr.role.toLowerCase().includes('admin');
-    }
     return true;
   });
 
   // Export CSV Helper helper function
   const handleExportCSV = () => {
-    const headers = 'ID,Name,Email,Role,Status,Permissions\n';
-    const rows = users.map(u => `"${u.id}","${u.name}","${u.email}","${u.role}","${u.status}","${u.permissions.join('; ')}"`).join('\n');
+    const headers = 'Sl No,ID,Name,Email,Role,Status,Permissions\n';
+    const rows = users.map((u, i) => `"${i + 1}","${u.id}","${u.name}","${u.email}","${u.role}","${u.status}","${u.permissions.join('; ')}"`).join('\n');
     const blob = new Blob([headers + rows], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -229,6 +361,7 @@ export default function Users() {
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
+    toast.success('Export completed', 'Workforce directory exported to CSV.');
   };
 
   // Pagination slicing
@@ -236,248 +369,370 @@ export default function Users() {
   const paginatedUsers = queriedUsers.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
 
   return (
-    <div className="space-y-6 pb-12">
+    <div className="space-y-7 pb-12 animate-in fade-in slide-in-from-left-4 duration-200 ease-out">
+      {onBack && <BackButton onClick={onBack} />}
       {/* Header Area */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-end gap-4">
-        <div>
-          <h2 className="text-3xl font-bold text-on-surface">Workspace Directory</h2>
-          <p className="text-sm text-on-surface-variant font-medium mt-1">
-            Audit workforce credentials, modify active roles, and synchronize security permissions dynamically.
-          </p>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex items-center gap-4">
+          <span className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shrink-0"><UsersIcon className="w-7 h-7" /></span>
+          <h1 className="text-3xl font-black text-on-surface tracking-tighter">Workspace Directory</h1>
         </div>
-        <div className="flex gap-3">
+        <div className="flex items-center gap-3 shrink-0">
           <button 
             onClick={handleExportCSV}
-            className="flex items-center gap-2 px-6 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm font-bold text-on-surface hover:bg-surface-container-low transition-all uppercase tracking-widest cursor-pointer"
+            className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-outline-variant bg-surface-container-lowest text-sm font-bold text-on-surface hover:bg-surface-container-low transition-all cursor-pointer whitespace-nowrap min-h-[44px]"
           >
-            <FileDown className="w-4 h-4" />
+            <FileDown className="w-4 h-4 text-on-surface-variant" />
             Export CSV
           </button>
           <button 
             onClick={() => handleOpenUserModal()}
-            className="flex items-center gap-2 px-6 py-2.5 rounded-lg bg-primary text-white text-sm font-bold shadow-md hover:brightness-110 active:scale-95 transition-all uppercase tracking-widest cursor-pointer"
+            className="btn-press flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl bg-primary text-white text-sm font-bold shadow-lg hover:brightness-110 transition-all cursor-pointer whitespace-nowrap min-h-[44px]"
           >
             <UserPlus className="w-4 h-4" />
-            Invite Workspace User
+            Invite Member
           </button>
         </div>
       </div>
 
       {/* Database Error Banner */}
       {errorMsg && (
-        <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl flex items-center gap-3">
-          <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
-          <div className="font-semibold text-sm">{errorMsg}</div>
+        <div className="p-4 bg-red-500/10 border border-red-500/20 text-red-700 dark:text-red-400 rounded-xl flex items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0" />
+            <div className="font-semibold text-xs sm:text-sm">{errorMsg}</div>
+          </div>
           <button 
             onClick={loadData}
-            className="ml-auto text-xs underline font-bold hover:text-red-900 flex items-center gap-1"
+            className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Retry Sync
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Retry Sync
           </button>
         </div>
       )}
 
-      {/* Grid Counters */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {stats.map((stat, i) => (
-          <div key={i} className="bento-card">
-            <div className="flex items-center justify-between mb-4">
-              <span className={cn("p-2 rounded-lg", stat.bg, stat.color)}>
-                <stat.icon className="w-5 h-5" />
-              </span>
-              <span className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">{stat.change}</span>
-            </div>
-            <p className="text-on-surface-variant text-xs font-bold uppercase tracking-widest">{stat.label}</p>
-            <h3 className="text-2xl font-bold text-on-surface mt-1">{loading ? '...' : stat.value}</h3>
-          </div>
-        ))}
-      </div>
-
       {/* Main Table Card */}
-      <div className="bento-card p-0 overflow-hidden">
-        {/* Table Top Controls */}
-        <div className="p-6 border-b border-outline-variant flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-          <div className="flex gap-4">
+      <div className="bg-surface-container-lowest border border-outline-variant/60 rounded-2xl shadow-soft overflow-hidden">
+        {/* Table Controls & Filter Bar */}
+        <div className="p-4 sm:p-5 border-b border-outline-variant/60 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 bg-surface-container-low/40">
+          {/* Filter Tabs */}
+          <div className="flex items-center gap-1.5 p-1 bg-surface-container-low rounded-xl border border-outline-variant/40 overflow-x-auto">
             <button 
               onClick={() => { setActiveTab('All'); setCurrentPage(1); }}
               className={cn(
-                "px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-widest transition-all",
-                activeTab === 'All' ? "bg-primary-fixed text-on-primary-fixed" : "text-on-surface-variant hover:bg-surface-container-low"
+                "flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-bold text-xs uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer",
+                activeTab === 'All' 
+                  ? "bg-primary text-white shadow-sm" 
+                  : "text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/60"
               )}
             >
-              All Members
+              <span>All Members</span>
+              <span className={cn(
+                "px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold",
+                activeTab === 'All' ? "bg-white/20 text-white" : "bg-surface-container-highest text-on-surface-variant"
+              )}>
+                {totalUsersCount}
+              </span>
             </button>
             <button 
               onClick={() => { setActiveTab('Admins'); setCurrentPage(1); }}
               className={cn(
-                "px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-widest transition-all",
-                activeTab === 'Admins' ? "bg-primary-fixed text-on-primary-fixed" : "text-on-surface-variant hover:bg-surface-container-low"
+                "flex items-center gap-2 px-3.5 py-1.5 rounded-lg font-bold text-xs uppercase tracking-wider transition-all whitespace-nowrap cursor-pointer",
+                activeTab === 'Admins' 
+                  ? "bg-primary text-white shadow-sm" 
+                  : "text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high/60"
               )}
             >
-              Admins
-            </button>
-            <button 
-              onClick={() => { setActiveTab('Standard'); setCurrentPage(1); }}
-              className={cn(
-                "px-4 py-2 rounded-lg font-bold text-xs uppercase tracking-widest transition-all",
-                activeTab === 'Standard' ? "bg-primary-fixed text-on-primary-fixed" : "text-on-surface-variant hover:bg-surface-container-low"
-              )}
-            >
-              Standard Users
+              <span>Admins</span>
+              <span className={cn(
+                "px-1.5 py-0.2 rounded-md text-[10px] font-mono font-bold",
+                activeTab === 'Admins' ? "bg-white/20 text-white" : "bg-surface-container-highest text-on-surface-variant"
+              )}>
+                {superAdminsCount}
+              </span>
             </button>
           </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-outline absolute left-3 top-1/2 -translate-y-1/2" />
-            <input 
-              type="text"
-              placeholder="Search by name, email, role..."
-              value={searchQuery}
-              onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
-              className="pl-9 pr-4 py-2 bg-surface-container-low border border-outline-variant rounded-xl text-xs font-bold text-on-surface outline-none focus:ring-2 focus:ring-primary/10 tracking-wider placeholder:text-outline/70 w-full md:w-64"
-            />
+          {/* Search Box & Quick Refresh */}
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1 sm:w-72">
+              <Search className="w-4 h-4 text-on-surface-variant/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input 
+                type="text"
+                placeholder="Search name, email, role..."
+                value={searchQuery}
+                onChange={(e) => { setSearchQuery(e.target.value); setCurrentPage(1); }}
+                className="pl-9 pr-8 py-2 bg-surface-container-lowest border border-outline-variant/80 rounded-xl text-xs font-semibold text-on-surface outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all w-full placeholder:text-on-surface-variant/50 shadow-2xs"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => { setSearchQuery(''); setCurrentPage(1); }}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface p-0.5 cursor-pointer"
+                  title="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              onClick={loadData}
+              className="p-2 rounded-xl border border-outline-variant/80 bg-surface-container-lowest hover:bg-surface-container text-on-surface-variant transition-all cursor-pointer shadow-2xs"
+              title="Refresh directory data"
+            >
+              <RefreshCw className={cn("w-4 h-4", loading && "animate-spin text-primary")} />
+            </button>
           </div>
         </div>
 
-        {/* Loading Skeleton */}
-        {loading ? (
-          <div className="divide-y divide-outline-variant">
-            {Array.from({ length: 5 }).map((_, i) => <SkeletonRow key={i} />)}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left min-w-[800px]">
-              <thead>
-                <tr className="bg-surface-container-low/50">
-                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Name</th>
-                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Role</th>
-                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">System Permissions</th>
-                  <th className="px-6 py-3.5 text-[10px] font-bold text-on-surface-variant uppercase tracking-widest border-b border-outline-variant">Status</th>
-                  <th className="px-6 py-3.5 text-right border-b border-outline-variant"></th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-outline-variant">
-                {paginatedUsers.map((user) => (
-                  <tr key={user.id} className="hover:bg-surface-container-low transition-colors duration-200">
-                    {/* Visual Profiling */}
-                    <td className="px-6 py-3.5">
+        {/* Workspace Table: Clean 5-Column Alignment (Sl No, Member Details, Assigned Role, Status, Actions) */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse min-w-[760px]">
+            <thead>
+              <tr className="bg-surface-container-low/70 border-b border-outline-variant/80 text-[11px] font-bold text-on-surface-variant uppercase tracking-wider select-none">
+                <th className="py-3.5 pl-6 pr-3 w-16 text-center whitespace-nowrap">Sl. No.</th>
+                <th className="py-3.5 px-6 min-w-[280px]">Member Details</th>
+                <th className="py-3.5 px-6 min-w-[200px]">Assigned Role</th>
+                <th className="py-3.5 px-6 min-w-[150px]">Account Status</th>
+                <th className="py-3.5 pl-4 pr-6 w-36 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-outline-variant/50">
+              {loading ? (
+                /* Dynamic Table Skeletons */
+                Array.from({ length: 6 }).map((_, i) => (
+                  <tr key={i} className="animate-pulse">
+                    <td className="py-4 pl-6 pr-3 text-center">
+                      <div className="w-7 h-7 mx-auto rounded-md bg-surface-container-high" />
+                    </td>
+                    <td className="py-4 px-6">
                       <div className="flex items-center gap-3">
-                        <Avatar name={user.name} />
-                        <div>
-                          <p className="text-sm font-bold text-on-surface">{user.name}</p>
-                          <p className="text-[10px] font-semibold text-on-surface-variant tracking-wider">{user.email}</p>
+                        <div className="w-10 h-10 rounded-full bg-surface-container-high shrink-0" />
+                        <div className="space-y-1.5 flex-1">
+                          <div className="h-3.5 w-32 rounded bg-surface-container-high" />
+                          <div className="h-2.5 w-48 rounded bg-surface-container-high" />
                         </div>
                       </div>
                     </td>
-
-                    {/* Role Tag */}
-                    <td className="px-6 py-3.5">
-                      <span className={cn(
-                        "px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest border",
-                        user.role === 'Super Admin' ? 'bg-primary/10 text-primary border-primary/20' : 
-                        user.role === 'Admin' ? 'bg-secondary-container/20 text-secondary border-secondary/20' : 
-                        'bg-surface-container text-on-surface-variant border-outline-variant/30'
-                      )}>
-                        {user.role}
-                      </span>
+                    <td className="py-4 px-6">
+                      <div className="h-7 w-32 rounded-lg bg-surface-container-high" />
                     </td>
-
-                    {/* Permissions tags */}
-                    <td className="px-6 py-3.5">
-                      <div className="flex items-center gap-1.5 max-w-xs" title={user.permissions?.join(', ')}>
-                        {user.permissions && user.permissions.length > 0 ? (
-                          <>
-                            {user.permissions.slice(0, 2).map((p, j) => (
-                              <span key={j} className="px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant text-[9px] font-bold uppercase tracking-widest border border-outline-variant/30 shrink-0">
-                                {p}
-                              </span>
-                            ))}
-                            {user.permissions.length > 2 && (
-                              <span className="px-2 py-0.5 rounded-full bg-primary/10 text-primary text-[9px] font-bold uppercase tracking-widest shrink-0">
-                                +{user.permissions.length - 2}
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <span className="text-[9px] italic text-outline">-</span>
-                        )}
+                    <td className="py-4 px-6">
+                      <div className="h-6 w-24 rounded-full bg-surface-container-high" />
+                    </td>
+                    <td className="py-4 pl-4 pr-6 text-right">
+                      <div className="flex justify-end gap-1.5">
+                        <div className="w-8 h-8 rounded-lg bg-surface-container-high" />
+                        <div className="w-8 h-8 rounded-lg bg-surface-container-high" />
+                        <div className="w-8 h-8 rounded-lg bg-surface-container-high" />
                       </div>
                     </td>
+                  </tr>
+                ))
+              ) : paginatedUsers.length > 0 ? (
+                paginatedUsers.map((user, index) => {
+                  const serialNo = (currentPage - 1) * itemsPerPage + index + 1;
+                  const roleConfig = getRoleBadgeConfig(user.role);
+                  const RoleIcon = roleConfig.icon;
+                  const statusConfig = getStatusBadgeConfig(user.status);
 
-                    {/* Status Badge */}
-                    <td className="px-6 py-3.5">
-                      <div className="flex items-center gap-2">
+                  return (
+                    <tr 
+                      key={user.id} 
+                      onClick={() => setViewingUser(user)}
+                      className="group hover:bg-surface-container-low/50 transition-colors duration-150 cursor-pointer"
+                    >
+                      {/* 1. Serial Number Column */}
+                      <td className="py-4 pl-6 pr-3 text-center align-middle">
+                        <span className="inline-flex items-center justify-center font-mono text-xs font-bold text-on-surface-variant/80 bg-surface-container/70 border border-outline-variant/60 rounded-md w-7 h-7 shadow-2xs select-none">
+                          {String(serialNo).padStart(2, '0')}
+                        </span>
+                      </td>
+
+                      {/* 2. Member Details (Name + Email + Avatar) */}
+                      <td className="py-4 px-6 align-middle">
+                        <div className="flex items-center gap-3.5">
+                          <div className="relative shrink-0">
+                            <Avatar name={user.name} size="md" />
+                            <span 
+                              className={cn(
+                                "absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full border-2 border-surface-container-lowest",
+                                user.status === 'Active' ? 'bg-emerald-500' :
+                                user.status === 'Offline' ? 'bg-amber-500' : 'bg-rose-500'
+                              )} 
+                              title={`Status: ${user.status}`}
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-on-surface truncate group-hover:text-primary transition-colors">
+                              {user.name}
+                            </p>
+                            <p className="text-xs text-on-surface-variant font-medium truncate flex items-center gap-1.5 mt-0.5">
+                              <Mail className="w-3 h-3 text-outline shrink-0" />
+                              {user.email}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* 3. Assigned Role */}
+                      <td className="py-4 px-6 align-middle">
                         <span className={cn(
-                          "w-2 h-2 rounded-full",
-                          user.status === 'Active' ? 'bg-emerald-500' : 
-                          user.status === 'Offline' ? 'bg-amber-500' : 'bg-red-500'
-                        )} />
-                        <span className="text-xs font-bold text-on-surface uppercase tracking-widest">{user.status}</span>
+                          "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold border transition-all shadow-2xs whitespace-nowrap",
+                          roleConfig.badgeStyle
+                        )}>
+                          <RoleIcon className="w-3.5 h-3.5 shrink-0" />
+                          <span>{user.role}</span>
+                        </span>
+                      </td>
+
+                      {/* 4. Account Status */}
+                      <td className="py-4 px-6 align-middle">
+                        <span className={cn(
+                          "inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold border whitespace-nowrap",
+                          statusConfig.badgeClass
+                        )}>
+                          <span className={cn("w-2 h-2 rounded-full shrink-0", statusConfig.dotClass)} />
+                          <span>{statusConfig.label}</span>
+                        </span>
+                      </td>
+
+                      {/* 5. Actions Panel */}
+                      <td 
+                        className="py-4 pl-4 pr-6 align-middle text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => setViewingUser(user)}
+                            className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded-lg border border-transparent hover:border-primary/20 transition-all cursor-pointer"
+                            title="View Member Details & Permissions"
+                            aria-label="View Details"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleOpenUserModal(user)}
+                            className="p-2 text-on-surface-variant hover:text-primary hover:bg-primary/10 rounded-lg border border-transparent hover:border-primary/20 transition-all cursor-pointer"
+                            title="Edit Member Profile"
+                            aria-label="Edit Member"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleResetPassword(user)}
+                            className="p-2 text-on-surface-variant hover:text-amber-600 hover:bg-amber-500/10 rounded-lg border border-transparent hover:border-amber-500/20 transition-all cursor-pointer"
+                            title="Issue Temporary Credentials"
+                            aria-label="Reset Password"
+                          >
+                            <Key className="w-4 h-4" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteUser(user.id)}
+                            className="p-2 text-on-surface-variant hover:text-rose-600 hover:bg-rose-500/10 rounded-lg border border-transparent hover:border-rose-500/20 transition-all cursor-pointer"
+                            title="Revoke Member Access"
+                            aria-label="Revoke Access"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                /* Empty state when search or tab yields 0 records */
+                <tr>
+                  <td colSpan={5} className="py-16 px-6 text-center">
+                    <div className="max-w-sm mx-auto flex flex-col items-center justify-center space-y-3">
+                      <div className="w-14 h-14 rounded-2xl bg-surface-container-low border border-outline-variant flex items-center justify-center text-on-surface-variant/60 shadow-xs">
+                        <Search className="w-6 h-6" />
                       </div>
-                    </td>
-
-                    {/* Actions panel */}
-                    <td className="px-6 py-3.5 text-right">
-                      <div className="flex justify-end gap-1">
+                      <h4 className="text-base font-bold text-on-surface">No matching members found</h4>
+                      <p className="text-xs text-on-surface-variant font-medium leading-relaxed">
+                        {searchQuery 
+                          ? `No records matching "${searchQuery}" under ${activeTab === 'All' ? 'the entire directory' : activeTab}.`
+                          : `There are currently no records under the ${activeTab} category.`}
+                      </p>
+                      {(searchQuery || activeTab !== 'All') && (
                         <button
-                          onClick={() => handleOpenUserModal(user)}
-                          className="icon-glow p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
-                          title="Modify User Role & Permissions"
+                          onClick={() => { setSearchQuery(''); setActiveTab('All'); setCurrentPage(1); }}
+                          className="mt-2 px-4 py-2 rounded-xl text-xs font-bold text-primary bg-primary/10 border border-primary/20 hover:bg-primary/15 transition-all cursor-pointer"
                         >
-                          <Edit className="w-4 h-4" />
+                          Reset Filters & Search
                         </button>
-                        <button
-                          onClick={() => handleResetPassword(user)}
-                          className="icon-glow p-2 text-on-surface-variant hover:text-primary hover:bg-primary/5 rounded-lg transition-all cursor-pointer"
-                          title="Reset Password"
-                        >
-                          <Key className="w-4 h-4" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteUser(user.id)}
-                          className="icon-glow p-2 text-on-surface-variant hover:text-red-600 hover:bg-red-50 rounded-lg transition-all cursor-pointer"
-                          title="Revoke Access"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
 
-                {paginatedUsers.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-8 py-12 text-center text-xs font-bold text-outline-variant uppercase tracking-widest">
-                      No matching user records detected in database.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Real-time pagination */}
-        <div className="px-6 py-3.5 bg-surface-container-low/30 border-t border-outline-variant flex items-center justify-between">
-          <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">
-            Showing {queriedUsers.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1}-
-            {Math.min(currentPage * itemsPerPage, queriedUsers.length)} of {queriedUsers.length} total members
+        {/* Real-time pagination controls */}
+        <div className="px-6 py-4 bg-surface-container-low/40 border-t border-outline-variant/60 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <p className="text-xs font-bold text-on-surface-variant">
+            Showing{' '}
+            <span className="text-on-surface font-extrabold">
+              {queriedUsers.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1}
+            </span>
+            -
+            <span className="text-on-surface font-extrabold">
+              {Math.min(currentPage * itemsPerPage, queriedUsers.length)}
+            </span>{' '}
+            of{' '}
+            <span className="text-on-surface font-extrabold">
+              {queriedUsers.length}
+            </span>{' '}
+            total members
           </p>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-2">
             <button 
               disabled={currentPage === 1}
               onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-              className="p-2 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+              className="p-2 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shadow-2xs"
+              title="Previous Page"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-3.5 py-1.5 rounded-lg border border-primary bg-primary/5 text-primary text-xs font-bold">
-              {currentPage}
-            </span>
+            
+            <div className="flex items-center gap-1">
+              {Array.from({ length: totalPages }).map((_, pIdx) => {
+                const pageNum = pIdx + 1;
+                if (
+                  totalPages > 6 &&
+                  pageNum !== 1 &&
+                  pageNum !== totalPages &&
+                  Math.abs(pageNum - currentPage) > 1
+                ) {
+                  if (pageNum === 2 || pageNum === totalPages - 1) {
+                    return <span key={pageNum} className="px-1 text-xs text-outline">...</span>;
+                  }
+                  return null;
+                }
+
+                return (
+                  <button
+                    key={pageNum}
+                    onClick={() => setCurrentPage(pageNum)}
+                    className={cn(
+                      "w-8 h-8 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center",
+                      currentPage === pageNum
+                        ? "bg-primary text-white shadow-sm font-extrabold"
+                        : "border border-outline-variant/60 bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container"
+                    )}
+                  >
+                    {pageNum}
+                  </button>
+                );
+              })}
+            </div>
+
             <button 
               disabled={currentPage >= totalPages}
               onClick={() => setCurrentPage(p => p + 1)}
-              className="p-2 rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer"
+              className="p-2 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low hover:text-on-surface disabled:opacity-30 disabled:pointer-events-none transition-all cursor-pointer shadow-2xs"
+              title="Next Page"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -485,57 +740,244 @@ export default function Users() {
         </div>
       </div>
 
+      {/* MEMBER DETAIL DRAWER / MODAL */}
+      {viewingUser && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="bg-surface-container-lowest border border-outline-variant/80 w-full max-w-2xl rounded-2xl shadow-overlay overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[90vh]">
+            {/* Header */}
+            <div className="p-6 border-b border-outline-variant/80 flex justify-between items-start bg-surface-container-low/50">
+              <div className="flex items-center gap-4">
+                <div className="relative">
+                  <Avatar name={viewingUser.name} size="lg" />
+                  <span 
+                    className={cn(
+                      "absolute -bottom-1 -right-1 w-4 h-4 rounded-full border-2 border-surface-container-lowest",
+                      viewingUser.status === 'Active' ? 'bg-emerald-500' :
+                      viewingUser.status === 'Offline' ? 'bg-amber-500' : 'bg-rose-500'
+                    )} 
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2.5">
+                    <h3 className="text-xl font-bold text-on-surface">{viewingUser.name}</h3>
+                    {(() => {
+                      const roleConfig = getRoleBadgeConfig(viewingUser.role);
+                      const RoleIcon = roleConfig.icon;
+                      return (
+                        <span className={cn(
+                          "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border whitespace-nowrap",
+                          roleConfig.badgeStyle
+                        )}>
+                          <RoleIcon className="w-3.5 h-3.5" />
+                          <span>{viewingUser.role}</span>
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <p className="text-xs text-on-surface-variant font-medium flex items-center gap-1.5 mt-1">
+                    <Mail className="w-3.5 h-3.5 text-outline" />
+                    {viewingUser.email}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setViewingUser(null)} 
+                className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded-xl transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-6 sm:p-8 space-y-6 overflow-y-auto flex-1 ">
+              {/* Account Quick Details */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-4 rounded-xl bg-surface-container-low/60 border border-outline-variant/60 flex flex-col items-center justify-center text-center">
+                  <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">GRI No</p>
+                  <p className="text-xs font-mono font-bold text-on-surface mt-1 truncate">443</p>
+                </div>
+                <div className="p-4 rounded-xl bg-surface-container-low/60 border border-outline-variant/60 flex flex-col items-center justify-center text-center">
+                  <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-wider">Account Status</p>
+                  <div className="mt-1 flex items-center justify-center gap-2">
+                    {(() => {
+                      const statusConfig = getStatusBadgeConfig(viewingUser.status);
+                      return (
+                        <span className={cn(
+                          "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold border",
+                          statusConfig.badgeClass
+                        )}>
+                          <span className={cn("w-1.5 h-1.5 rounded-full", statusConfig.dotClass)} />
+                          {statusConfig.label}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              {/* Role Description */}
+              {(() => {
+                const matchedRole = roles.find(r => r.name === viewingUser.role);
+                if (matchedRole?.description) {
+                  return (
+                    <div className="p-4 rounded-xl bg-surface-container-low/40 border border-outline-variant/60 space-y-1">
+                      <p className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider flex items-center gap-1.5">
+                        <Shield className="w-3.5 h-3.5 text-primary" /> Role Scope
+                      </p>
+                      <p className="text-xs text-on-surface font-medium leading-relaxed">
+                        {matchedRole.description}
+                      </p>
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+
+              {/* Granted System Permissions */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-on-surface uppercase tracking-wider flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5 text-primary" />
+                    Assigned Permissions Matrix ({viewingUser.permissions?.length || 0}/{availablePermissions.length})
+                  </h4>
+                  <span className="text-[11px] text-on-surface-variant font-medium">
+                    Authorized capabilities
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {availablePermissions.map((perm) => {
+                    const isGranted = (viewingUser.permissions || []).includes(perm);
+                    return (
+                      <div
+                        key={perm}
+                        className={cn(
+                          "flex items-center gap-2.5 p-3 rounded-xl border transition-all text-xs font-semibold",
+                          isGranted 
+                            ? "bg-primary/10 border-primary/30 text-primary font-bold shadow-2xs" 
+                            : "bg-surface-container-low/40 border-outline-variant/40 text-on-surface-variant/50 opacity-60"
+                        )}
+                      >
+                        <div className={cn(
+                          "w-4 h-4 rounded flex items-center justify-center shrink-0",
+                          isGranted ? "bg-primary text-white" : "bg-surface-container-high text-outline"
+                        )}>
+                          {isGranted ? <Check className="w-3 h-3 stroke-[3]" /> : <X className="w-3 h-3" />}
+                        </div>
+                        <span>{perm}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Security & Credentials info */}
+              
+            </div>
+
+            {/* Footer Actions */}
+            <div className="p-5 bg-surface-container-low/50 border-t border-outline-variant/80 flex flex-wrap items-center justify-between gap-3">
+              <button
+                onClick={() => handleDeleteUser(viewingUser.id)}
+                className="px-4 py-2 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-500/10 transition-all flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" /> Revoke Access
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleResetPassword(viewingUser)}
+                  className="px-4 py-2 rounded-xl border border-outline-variant bg-surface-container-lowest text-xs font-bold text-on-surface hover:bg-surface-container transition-all flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Key className="w-4 h-4 text-amber-600" /> Reset Password
+                </button>
+                <button
+                  onClick={() => {
+                    const u = viewingUser;
+                    setViewingUser(null);
+                    handleOpenUserModal(u);
+                  }}
+                  className="px-5 py-2 rounded-xl bg-primary text-white text-xs font-bold shadow-md hover:brightness-110 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Edit className="w-4 h-4" /> Edit Profile
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* User Creation / Edit Modal */}
       {isUserModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-surface w-full max-w-2xl rounded-2xl shadow-overlay overflow-hidden animate-in fade-in zoom-in duration-300">
-            <div className="p-6 border-b border-outline-variant flex justify-between items-center bg-surface-container-low">
-              <h3 className="text-xl font-bold text-on-surface">{editingUser ? 'Modify Member Profile' : 'Invite New Team Member'}</h3>
-              <button onClick={() => setIsUserModalOpen(false)} className="p-2 text-on-surface-variant hover:text-primary transition-colors cursor-pointer"><X className="w-5 h-5" /></button>
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="bg-surface-container-lowest border border-outline-variant/80 w-full max-w-2xl rounded-2xl shadow-overlay overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-6 border-b border-outline-variant/80 flex justify-between items-center bg-surface-container-low/50">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+                  {editingUser ? <Edit className="w-5 h-5" /> : <UserPlus className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-on-surface">
+                    {editingUser ? 'Modify Member Profile' : 'Invite New Team Member'}
+                  </h3>
+                  <p className="text-xs text-on-surface-variant font-medium">
+                    {editingUser 
+                      ? 'Update role assignments, status, and permissions.' 
+                      : 'Create an authorized login and assign operational access.'}
+                  </p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setIsUserModalOpen(false)} 
+                className="p-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container rounded-xl transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <div className="p-8 space-y-6 max-h-[70vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Full Name</label>
+            
+            <div className="p-6 sm:p-8 space-y-6 max-h-[70vh] overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Full Name</label>
                   <input 
                     type="text" 
                     value={newUserName}
                     onChange={(e) => setNewUserName(e.target.value)}
                     placeholder="e.g. Johnathan Doe"
-                    className="w-full px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all text-on-surface"
+                    className="w-full px-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-on-surface"
                   />
                 </div>
-                <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Email Address</label>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Email Address</label>
                   <input 
                     type="email" 
                     value={newUserEmail}
                     onChange={(e) => setNewUserEmail(e.target.value)}
                     placeholder="e.g. j.doe@qualitycontrol.com"
-                    className="w-full px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all text-on-surface"
+                    className="w-full px-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-on-surface"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Assigned Role</label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Assigned Role</label>
                   <select
                     value={newUserRole}
                     onChange={(e) => handleUserRoleChange(e.target.value)}
-                    className="w-full px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all text-on-surface appearance-none"
+                    className="w-full px-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-on-surface cursor-pointer"
                   >
                     {roles.map(r => (
                       <option key={r.id} value={r.name}>{r.name}</option>
                     ))}
                   </select>
                 </div>
-                <div className="space-y-2">
-                  <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Account Status</label>
+                <div className="space-y-1.5">
+                  <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Account Status</label>
                   <select
                     value={newUserStatus}
                     onChange={(e) => setNewUserStatus(e.target.value as any)}
-                    className="w-full px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-primary/10 focus:border-primary transition-all text-on-surface appearance-none"
+                    className="w-full px-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-semibold outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all text-on-surface cursor-pointer"
                   >
                     <option value="Active">Active</option>
                     <option value="Offline">Offline</option>
@@ -544,40 +986,57 @@ export default function Users() {
                 </div>
               </div>
 
-              <div className="space-y-4">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest flex items-center justify-between">
-                  <span>Custom Hand-Off Permissions Override</span>
-                  <span className="text-[9px] text-primary lowercase tracking-normal normal-case">Defaulting to role credentials schema</span>
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {availablePermissions.map((perm) => (
-                    <button
-                      key={perm}
-                      onClick={() => toggleUserPermission(perm)}
-                      className={cn(
-                        "flex items-center gap-3 p-3 rounded-xl border text-left transition-all group cursor-pointer",
-                        newUserPermissions.includes(perm) 
-                          ? "bg-primary/5 border-primary text-primary font-bold" 
-                          : "bg-surface border-outline-variant hover:border-primary/50 text-on-surface-variant"
-                      )}
-                    >
-                      <div className={cn(
-                        "w-5 h-5 rounded flex items-center justify-center transition-colors",
-                        newUserPermissions.includes(perm) ? "bg-primary text-white" : "bg-surface-container-high text-transparent border border-outline-variant"
-                      )}>
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      </div>
-                      <span className="text-xs font-bold">{perm}</span>
-                    </button>
-                  ))}
+              {/* Permissions Checklist */}
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
+                    Custom Permissions Override
+                  </label>
+                  <span className="text-[11px] text-primary font-semibold">
+                    {newUserPermissions.length} granted
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {availablePermissions.map((perm) => {
+                    const isSelected = newUserPermissions.includes(perm);
+                    return (
+                      <button
+                        key={perm}
+                        type="button"
+                        onClick={() => toggleUserPermission(perm)}
+                        className={cn(
+                          "flex items-center gap-2.5 p-3 rounded-xl border text-left transition-all cursor-pointer select-none",
+                          isSelected 
+                            ? "bg-primary/10 border-primary/40 text-primary font-bold shadow-2xs" 
+                            : "bg-surface-container-low border-outline-variant/70 text-on-surface-variant hover:border-outline"
+                        )}
+                      >
+                        <div className={cn(
+                          "w-4 h-4 rounded flex items-center justify-center transition-colors shrink-0",
+                          isSelected ? "bg-primary text-white" : "bg-surface border border-outline-variant"
+                        )}>
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </div>
+                        <span className="text-xs font-semibold">{perm}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
-            <div className="p-6 bg-surface-container-low border-t border-outline-variant flex justify-end gap-4">
-              <button onClick={() => setIsUserModalOpen(false)} className="px-6 py-2.5 rounded-xl border border-outline text-xs font-bold uppercase tracking-widest hover:bg-surface-container-high transition-all cursor-pointer">Cancel</button>
+
+            <div className="p-5 bg-surface-container-low/50 border-t border-outline-variant/80 flex items-center justify-end gap-3">
               <button 
+                type="button"
+                onClick={() => setIsUserModalOpen(false)} 
+                className="px-5 py-2.5 rounded-xl border border-outline-variant bg-surface-container-lowest text-xs font-bold uppercase tracking-wider text-on-surface hover:bg-surface-container transition-all cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button 
+                type="button"
                 onClick={handleSaveUser}
-                className="px-8 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-widest shadow-lg hover:brightness-110 transition-all active:scale-95 cursor-pointer"
+                className="px-7 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-wider shadow-md hover:brightness-110 transition-all active:scale-95 cursor-pointer"
               >
                 {editingUser ? 'Save Changes' : 'Send Invite'}
               </button>
@@ -588,35 +1047,54 @@ export default function Users() {
 
       {/* Temporary Credentials Reveal Modal */}
       {credentialResult && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-surface w-full max-w-md rounded-2xl shadow-overlay overflow-hidden animate-in fade-in zoom-in duration-300">
-            <div className="p-6 border-b border-outline-variant flex items-center gap-3 bg-surface-container-low">
-              <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary shrink-0">
-                <Key className="w-5 h-5" />
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+          <div className="bg-surface-container-lowest border border-outline-variant/80 w-full max-w-md rounded-2xl shadow-overlay overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="p-6 border-b border-outline-variant/80 flex items-center gap-3.5 bg-surface-container-low/50">
+              <div className="w-11 h-11 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0">
+                <Key className="w-6 h-6" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-on-surface">Temporary Password Issued</h3>
-                <p className="text-xs text-on-surface-variant font-medium">Share this with {credentialResult.name} to let them sign in.</p>
+                <h3 className="text-lg font-bold text-on-surface">Temporary Credentials Issued</h3>
+                <p className="text-xs text-on-surface-variant font-medium">
+                  Share these login credentials with {credentialResult.name}.
+                </p>
               </div>
             </div>
-            <div className="p-8 space-y-6">
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Email</label>
-                <p className="px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-mono font-bold text-on-surface">{credentialResult.email}</p>
+            
+            <div className="p-6 space-y-4">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Email Address</label>
+                <div className="px-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-mono font-bold text-on-surface flex items-center justify-between">
+                  <span>{credentialResult.email}</span>
+                </div>
               </div>
-              <div className="space-y-2">
-                <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Temporary Password</label>
-                <p className="px-4 py-3 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-mono font-bold text-primary tracking-wider">{credentialResult.password}</p>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">Temporary Password</label>
+                <div className="px-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-mono font-bold text-primary flex items-center justify-between">
+                  <span className="tracking-wider">{credentialResult.password}</span>
+                  <button
+                    onClick={() => handleCopyPassword(credentialResult.password)}
+                    className="p-1.5 rounded-lg hover:bg-surface-container text-on-surface-variant hover:text-primary transition-colors cursor-pointer"
+                    title="Copy Password"
+                  >
+                    {copiedPassword ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
-              <div className="p-3 bg-amber-50 border border-amber-100 rounded-lg flex items-start gap-2 text-left">
-                <AlertCircle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-700 font-medium leading-relaxed">This password won't be shown again. Copy it now, or issue a new one later from the Reset Password action.</p>
+
+              <div className="p-3.5 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-start gap-2.5 text-left">
+                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <p className="text-xs text-amber-800 dark:text-amber-300 font-medium leading-relaxed">
+                  This temporary password is encrypted and won&apos;t be shown again. Please record it now or issue a new one later if needed.
+                </p>
               </div>
             </div>
-            <div className="p-6 bg-surface-container-low border-t border-outline-variant flex justify-end">
+
+            <div className="p-5 bg-surface-container-low/50 border-t border-outline-variant/80 flex justify-end">
               <button
                 onClick={() => setCredentialResult(null)}
-                className="px-8 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-widest shadow-lg hover:brightness-110 transition-all active:scale-95 cursor-pointer"
+                className="px-8 py-2.5 rounded-xl bg-primary text-white text-xs font-bold uppercase tracking-wider shadow-md hover:brightness-110 transition-all active:scale-95 cursor-pointer"
               >
                 Done
               </button>

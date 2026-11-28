@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Layout from './components/layout/Layout';
 import Dashboard from './pages/Dashboard';
@@ -30,8 +30,18 @@ function AppShell() {
   // (React doesn't re-render on setState to an unchanged value).
   const [navNonce, setNavNonce] = useState(0);
 
-  const handlePageChange = (page: PageType) => {
+  // Pages visited before the current one — the "Back" button on a main page returns to the last of them.
+  const history = useRef<PageType[]>([]);
+
+  /** `replace` swaps the current page instead of adding a history step (e.g. a child screen's own Back). */
+  const handlePageChange = (page: PageType, opts?: { replace?: boolean }) => {
+    if (!opts?.replace && page !== currentPage) history.current.push(currentPage);
     setCurrentPage(page);
+    setNavNonce(n => n + 1);
+  };
+
+  const goBack = () => {
+    setCurrentPage(history.current.pop() || 'Dashboard');
     setNavNonce(n => n + 1);
   };
 
@@ -40,27 +50,27 @@ function AppShell() {
       case 'Dashboard':
         return <Dashboard onPageChange={handlePageChange} />;
       case 'Templates':
-        return <Templates />;
+        return <Templates onBack={goBack} />;
       case 'Projects':
-        return <Projects onPageChange={handlePageChange} />;
+        return <Projects onPageChange={handlePageChange} onBack={goBack} />;
       case 'Users':
-        return <Users />;
+        return <Users onBack={goBack} />;
       case 'Settings':
-        return <Settings />;
+        return <Settings onBack={goBack} />;
       case 'Activity':
-        return <ActivityView />;
+        return <ActivityView onBack={goBack} />;
       case 'Checklists':
-        return <ChecklistHub />;
+        return <ChecklistHub onBack={goBack} />;
       case 'Records':
-        return <Records />;
+        return <Records onBack={goBack} />;
       case 'IQCCreate':
-        return <IQCHub onPageChange={handlePageChange} initialMode="create" />;
+        return <IQCHub onPageChange={handlePageChange} onBack={goBack} initialMode="create" />;
       case 'IQCActive':
-        return <IQCHub onPageChange={handlePageChange} initialFilter="All" />;
+        return <IQCHub onPageChange={handlePageChange} onBack={goBack} initialFilter="All" />;
       case 'IQCPendingReview':
-        return <IQCHub onPageChange={handlePageChange} initialFilter="Submitted" />;
+        return <IQCHub onPageChange={handlePageChange} onBack={goBack} initialFilter="Submitted" />;
       case 'IQCRecords':
-        return <IQCHub onPageChange={handlePageChange} initialFilter="Completed" />;
+        return <IQCHub onPageChange={handlePageChange} onBack={goBack} initialFilter="Completed" />;
       default:
         return <Dashboard onPageChange={handlePageChange} />;
     }

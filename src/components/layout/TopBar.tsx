@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Bell, HelpCircle, X, Check, Sun, Moon, Menu, Search,
-  ChevronRight, ChevronDown, Settings as SettingsIcon, LogOut,
+  ChevronRight, ChevronDown, Settings as SettingsIcon,
   Briefcase, FileText, ClipboardList, PackageSearch
 } from 'lucide-react';
 import { PageType, Notification, Project, Template, Checklist, IQCInspection } from '@/src/types';
@@ -12,7 +12,6 @@ import { projectService } from '@/src/services/projectService';
 import { templateService } from '@/src/services/templateService';
 import { checklistService } from '@/src/services/checklistService';
 import { iqcService } from '@/src/services/iqcService';
-import { authService } from '@/src/lib/auth';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getSavedMode, getSavedPalette, applyTheme } from '@/src/lib/theme';
 import { useUiState } from '@/src/lib/uiState';
@@ -136,7 +135,7 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
   };
 
   return (
-    <header className="sticky top-0 z-40 w-full bg-surface/80 backdrop-blur-md border-b border-outline-variant shadow-sm h-16 px-4 sm:px-8 flex justify-between items-center gap-4">
+    <header className="sticky top-0 z-40 w-full bg-surface-container-lowest/95 backdrop-blur-md border-b border-outline-variant shadow-soft h-16 px-4 sm:px-8 flex justify-between items-center gap-4">
       <div className="flex items-center gap-4 flex-1 min-w-0">
         <button
           onClick={toggleMobileNav}
@@ -173,7 +172,7 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
             onFocus={() => { ensureSearchIndex(); setSearchOpen(true); }}
             onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); }}
             placeholder="Search projects, templates, inspections..."
-            className="w-full pl-9 pr-3 py-2 bg-surface-container-low border border-outline-variant rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+            className="w-full pl-9 pr-3 py-2 bg-surface-container-low border border-outline-variant rounded-lg text-sm font-medium outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
           />
 
           <AnimatePresence>
@@ -356,17 +355,10 @@ export default function TopBar({ currentPage, onPageChange }: TopBarProps) {
                 >
                   <button
                     onClick={() => { onPageChange('Settings'); setShowProfileMenu(false); }}
-                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-on-surface hover:bg-surface-container-low transition-colors"
+                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-on-surface hover:bg-surface-container-low transition-colors cursor-pointer"
                   >
                     <SettingsIcon className="w-4 h-4 text-on-surface-variant" />
-                    Settings
-                  </button>
-                  <button
-                    onClick={() => authService.logout()}
-                    className="w-full flex items-center gap-3 px-4 py-2.5 text-sm font-semibold text-red-500 hover:bg-red-50 transition-colors"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    Sign Out
+                    Update Profile
                   </button>
                 </motion.div>
               </>

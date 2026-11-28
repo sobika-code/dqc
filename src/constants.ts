@@ -27,6 +27,15 @@ export const USERS: User[] = [
     avatar: '',
     status: 'Active',
     permissions: ['Analytics', 'Projects', 'Templates', 'User View']
+  },
+  {
+    id: 'demo-bineeth',
+    name: 'Bineeth',
+    email: 'bineeth@enterprise.com',
+    role: 'QC Engineer',
+    avatar: '',
+    status: 'Active',
+    permissions: ['Projects', 'Templates', 'View Projects', 'Edit Own Work']
   }
 ];
 
@@ -54,5 +63,26 @@ export const ROLES: Role[] = [
     name: 'Quality Head',
     description: 'Reviews and approves inspection outcomes, oversees quality analytics.',
     permissions: ['Analytics', 'Projects', 'Templates', 'User View']
+  },
+  {
+    id: 'r5',
+    name: 'QARA Engineer',
+    description: 'Prepares the controlled IQC inspection template and submits it for review.',
+    permissions: ['Projects', 'Templates', 'View Projects', 'Edit Own Work']
   }
 ];
+
+/** The quality team and their roles. Template sign-offs use these: QARA Engineer prepares, Quality Head reviews and approves. */
+export const QUALITY_TEAM: { name: string; role: string }[] = [
+  { name: 'Nadeem', role: 'Quality Head' },
+  { name: 'Sobika', role: 'QARA Engineer' },
+  { name: 'Prabin', role: 'QC Engineer' },
+  { name: 'Bineeth', role: 'QC Engineer' },
+  { name: 'Vivek', role: 'QC Inspector' },
+];
+
+/** IQC inspection Site — where the inspection takes place. It never restricts the project list. */
+export const IQC_SITES = ['CDAC', 'KSIDC', 'KINFRA'];
+
+/** IQC Category — matches the existing Project.division, which decides the projects listed. */
+export const IQC_CATEGORIES = ['Cleantech', 'Medical'];

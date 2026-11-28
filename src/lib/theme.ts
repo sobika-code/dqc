@@ -50,16 +50,16 @@ export const PALETTES: Palette[] = [
       primaryContainer: '#2f9760',
       onPrimary: '#ffffff',
       onPrimaryContainer: '#eaf7ef',
-      secondary: '#16302a',
-      secondaryContainer: '#234739',
+      secondary: '#0f2744',
+      secondaryContainer: '#1d4372',
       onSecondary: '#ffffff',
-      onSecondaryContainer: '#dcebe3',
+      onSecondaryContainer: '#dbe6f5',
       tertiary: '#0f766e',
       tertiaryContainer: '#14b8a6',
       onTertiary: '#ffffff',
       onTertiaryContainer: '#ecfdf7',
-      outline: '#8fa096',
-      outlineVariant: '#e1e5db',
+      outline: '#94a3b8',
+      outlineVariant: '#e2e8f0',
     },
     darkColors: {
       primary: '#34d399',
@@ -303,16 +303,16 @@ export const PALETTES: Palette[] = [
 ];
 
 export const LIGHT_SURFACE: Omit<ThemeColors, keyof BaseThemeColors> = {
-  surface: '#f7f8f4',
-  surfaceDim: '#e7e9e2',
-  surfaceBright: '#f7f8f4',
+  surface: '#f5f7fb',
+  surfaceDim: '#e6ebf2',
+  surfaceBright: '#f5f7fb',
   surfaceContainerLowest: '#ffffff',
-  surfaceContainerLow: '#f1f3ed',
-  surfaceContainer: '#ecefe6',
-  surfaceContainerHigh: '#e5e8de',
-  surfaceContainerHighest: '#dee2d6',
-  onSurface: '#12211a',
-  onSurfaceVariant: '#5b6b60',
+  surfaceContainerLow: '#f1f4f9',
+  surfaceContainer: '#e9eef5',
+  surfaceContainerHigh: '#e2e8f0',
+  surfaceContainerHighest: '#d9e1ec',
+  onSurface: '#0f1b2d',
+  onSurfaceVariant: '#5a6779',
 };
 
 export const DARK_SURFACE: Omit<ThemeColors, keyof BaseThemeColors> = {

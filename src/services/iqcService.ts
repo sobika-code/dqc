@@ -28,6 +28,14 @@ export const iqcService = {
     supplierName?: string;
     grnNo?: string;
     inspectionDate?: string;
+    templateId?: string;
+    templateName?: string;
+    templateRevision?: string;
+    inspector?: string;
+    site?: string;
+    category?: string;
+    iqcCreationMode?: 'withBom' | 'withoutBom';
+    images?: string[];
     components: Omit<IQCComponentInspection, 'id' | 'slNo' | 'status' | 'disposition' | 'updatedAt'>[];
   }) {
     const inspections = localDb.readCollection<IQCInspection>(COLLECTION_NAME);
@@ -51,7 +59,14 @@ export const iqcService = {
       supplierName: input.supplierName,
       grnNo: input.grnNo,
       inspectionDate: input.inspectionDate,
-      inspector: currentUser.displayName || 'Inspector',
+      inspector: input.inspector || currentUser.displayName || 'Inspector',
+      iqcCreationMode: input.iqcCreationMode,
+      images: input.images,
+      site: input.site,
+      category: input.category,
+      templateId: input.templateId,
+      templateName: input.templateName,
+      templateRevision: input.templateRevision,
       components: input.components.map(c => ({
         ...c,
         id: localDb.generateId('iqcc'),
@@ -87,7 +102,7 @@ export const iqcService = {
     // permanent. The UI already prevents reaching this call for an Approved
     // inspection (everything opens read-only, every action gated to Draft/Rework),
     // but this is the one place that guarantees it can never slip through.
-    if (inspections[index].status === 'Approved') {
+    if (inspections[index].status === 'Approved' || inspections[index].status === 'Completed') {
       throw new Error('This IQC inspection is Approved and is a permanent record — it cannot be edited.');
     }
     inspections[index] = { ...inspections[index], ...updates, updatedAt: new Date().toISOString() };
@@ -162,5 +177,20 @@ export const iqcService = {
       reader.onloadend = () => resolve(reader.result as string);
       reader.readAsDataURL(file);
     });
-  }
+  },
+
+  async deleteIQCInspection(id: string) {
+    const inspections = localDb.readCollection<IQCInspection>(COLLECTION_NAME);
+    const index = inspections.findIndex(i => i.id === id);
+    if (index === -1) throw new Error('IQC inspection not found');
+    const record = inspections[index];
+    inspections.splice(index, 1);
+    localDb.writeCollection(COLLECTION_NAME, inspections);
+    await activityService.logActivity({
+      action: 'Deleted',
+      targetId: id,
+      targetName: record.name,
+      type: 'IQC',
+    });
+  },
 };

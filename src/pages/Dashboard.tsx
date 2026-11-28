@@ -43,20 +43,9 @@ export default function Dashboard({ onPageChange }: DashboardProps) {
     fetchData();
   }, []);
 
-  const inspectionStatusByProject = React.useMemo(() => {
-    return projects.map((project) => {
-      const projectChecklists = checklists.filter(c => c.projectId === project.id);
-      const completed = projectChecklists.filter(c => c.status === 'Approved').length;
-      const underReview = projectChecklists.filter(c => c.status === 'Submitted' || c.status === 'Review').length;
-      const inProgress = projectChecklists.length - completed - underReview;
-      return { project, total: projectChecklists.length, completed, underReview, inProgress };
-    });
-  }, [projects, checklists]);
+  
 
-  const selectedProjectStatus = React.useMemo(
-    () => inspectionStatusByProject.find(row => row.project.id === selectedProjectId),
-    [inspectionStatusByProject, selectedProjectId]
-  );
+  
 
   const userId = currentUser.uid;
   const assignedProjects = projects.filter(p => p.assigneeIds?.includes(userId || '') || p.createdBy === userId);
@@ -114,101 +103,14 @@ export default function Dashboard({ onPageChange }: DashboardProps) {
 
       <div>
         <h1 className="text-2xl font-bold text-on-surface">Checklist Status Overview</h1>
-        <p className="text-sm text-on-surface-variant font-medium">
-          {selectedProjectStatus ? `Showing data for ${selectedProjectStatus.project.name}` : 'Showing data across all projects'}
-        </p>
+                  <p className="text-sm text-on-surface-variant font-medium">
+            Showing data across all projects
+          </p>
       </div>
 
       <StatusCards projects={projects} />
 
-      <section className="bento-card p-0 overflow-hidden shadow-soft">
-        <div className="px-8 py-6 border-b border-outline-variant bg-surface-container-low/30 flex items-center gap-4">
-          {selectedProjectStatus && (
-            <button
-              onClick={() => setSelectedProjectId('')}
-              title="Back to all projects"
-              className="btn-press icon-badge w-10 h-10 bg-surface-container-lowest border border-outline-variant text-on-surface-variant hover:text-primary hover:border-primary shrink-0"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          )}
-          <div>
-            <h2 className="text-xl font-bold text-on-surface">Inspection Status by Project</h2>
-            <p className="text-xs text-on-surface-variant font-medium mt-1">In progress, under review, and completed — per project</p>
-          </div>
-        </div>
-
-        {inspectionStatusByProject.length === 0 ? (
-          <div className="py-16 text-center">
-            <ClipboardCheck className="w-10 h-10 text-outline mx-auto mb-3 opacity-20" />
-            <p className="text-sm font-bold text-on-surface-variant">No projects yet</p>
-          </div>
-        ) : selectedProjectStatus ? (
-          <div className="p-8">
-            <div className="flex items-center justify-between mb-6">
-              <div>
-                <h3 className="text-xl font-bold text-on-surface">{selectedProjectStatus.project.name}</h3>
-                <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">{selectedProjectStatus.project.division}</p>
-              </div>
-              <div className="text-right">
-                <p className="text-3xl font-black text-primary tabular-nums">
-                  {selectedProjectStatus.total > 0 ? Math.round((selectedProjectStatus.completed / selectedProjectStatus.total) * 100) : 0}%
-                </p>
-                <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Complete</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="rounded-2xl border border-outline-variant p-5 bg-blue-50">
-                <div className="icon-badge w-10 h-10 bg-blue-100 text-blue-600 mb-3"><RotateCcw className="w-5 h-5" /></div>
-                <p className="text-2xl font-extrabold text-on-surface">{selectedProjectStatus.inProgress}</p>
-                <p className="text-xs font-bold text-on-surface-variant uppercase tracking-widest mt-1">In Progress</p>
-              </div>
-              <div className="rounded-2xl border border-outline-variant p-5 bg-warning/5">
-                <div className="icon-badge w-10 h-10 bg-warning/10 text-warning mb-3"><Clock3 className="w-5 h-5" /></div>
-                <p className="text-2xl font-extrabold text-on-surface">{selectedProjectStatus.underReview}</p>
-                <p className="text-xs font-bold text-on-surface-variant uppercase tracking-widest mt-1">Under Review</p>
-              </div>
-              <div className="rounded-2xl border border-outline-variant p-5 bg-success/5">
-                <div className="icon-badge w-10 h-10 bg-success/10 text-success mb-3"><CheckCircle2 className="w-5 h-5" /></div>
-                <p className="text-2xl font-extrabold text-on-surface">{selectedProjectStatus.completed}</p>
-                <p className="text-xs font-bold text-on-surface-variant uppercase tracking-widest mt-1">Completed</p>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-outline-variant">
-            {inspectionStatusByProject.map(({ project, total, completed, underReview, inProgress }) => (
-              <button
-                key={project.id}
-                onClick={() => setSelectedProjectId(project.id)}
-                className="w-full text-left px-8 py-5 flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-8 hover:bg-primary/5 transition-colors"
-              >
-                <div className="sm:w-56 shrink-0">
-                  <p className="font-bold text-on-surface">{project.name}</p>
-                  <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest opacity-70">{project.division}</p>
-                </div>
-
-                <div className="flex-1 flex items-center gap-2 h-2 rounded-full overflow-hidden bg-surface-container-highest">
-                  {total > 0 && (
-                    <>
-                      <div className="h-full bg-success" style={{ width: `${(completed / total) * 100}%` }} />
-                      <div className="h-full bg-warning" style={{ width: `${(underReview / total) * 100}%` }} />
-                      <div className="h-full bg-blue-400" style={{ width: `${(inProgress / total) * 100}%` }} />
-                    </>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-4 text-xs font-bold shrink-0">
-                  <span className="flex items-center gap-1.5 text-blue-700"><span className="w-2 h-2 rounded-full bg-blue-400" />{inProgress} In Progress</span>
-                  <span className="flex items-center gap-1.5 text-amber-700"><span className="w-2 h-2 rounded-full bg-warning" />{underReview} Under Review</span>
-                  <span className="flex items-center gap-1.5 text-green-700"><span className="w-2 h-2 rounded-full bg-success" />{completed} Completed</span>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+      
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <PerformanceChart checklists={checklists} projects={projects} />

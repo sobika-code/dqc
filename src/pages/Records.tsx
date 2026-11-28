@@ -17,12 +17,13 @@ import {
   MinusCircle
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
+import BackButton from '@/src/components/ui/BackButton';
 import { recordService } from '@/src/services/recordService';
 import { ChecklistRecord } from '@/src/types';
 import { motion, AnimatePresence } from 'framer-motion';
 import DocumentHeader from '@/src/components/ui/DocumentHeader';
 
-export default function Records() {
+export default function Records({ onBack }: { onBack?: () => void }) {
   const [records, setRecords] = useState<ChecklistRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -62,7 +63,8 @@ export default function Records() {
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500 pb-20">
+    <div className="space-y-8 animate-in fade-in slide-in-from-left-4 duration-200 ease-out pb-20">
+      {onBack && <BackButton onClick={onBack} />}
       <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4">
         <div>
           <h1 className="text-3xl font-black text-on-surface tracking-tighter">Inspection Records</h1>

@@ -17,7 +17,6 @@ import { PageType } from '@/src/types';
 import { useCurrentUser } from '@/src/lib/session';
 import { authService } from '@/src/lib/auth';
 import { useUiState } from '@/src/lib/uiState';
-import Avatar from '@/src/components/ui/Avatar';
 
 interface SidebarProps {
   currentPage: PageType;
@@ -69,24 +68,28 @@ function NavButton({ item, active, collapsed, compact, onClick }: {
       onClick={() => onClick(item.page)}
       title={collapsed ? item.label : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-xl transition-all duration-200 group relative",
-        compact ? "px-3 py-2 min-h-[40px]" : "px-3 py-2.5 min-h-[48px]",
+        "w-full flex items-center rounded-lg transition-all duration-150 group relative select-none",
+        compact
+          ? "px-2.5 py-2 min-h-[36px] text-[13px] gap-2.5"
+          : "px-3 py-2.5 min-h-[42px] text-sm gap-3",
         collapsed && "justify-center px-0",
         active
-          ? "text-primary font-semibold bg-primary/10"
-          : "text-on-surface-variant hover:text-primary hover:bg-surface-container-low"
+          ? "bg-primary text-on-primary font-semibold shadow-md shadow-primary/25"
+          : "text-sidebar-fg hover:text-white hover:bg-white/7 font-medium"
       )}
     >
-      {active && !collapsed && (
-        <span className="absolute left-0 w-1 h-5 bg-primary rounded-full" />
-      )}
-      <span className={cn(
-        compact ? "icon-badge w-7 h-7" : "icon-badge w-9 h-9",
-        active ? "bg-primary text-white" : "bg-transparent text-on-surface-variant group-hover:bg-primary/10 group-hover:text-primary"
-      )}>
+      <span
+        className={cn(
+          "flex items-center justify-center shrink-0 transition-colors",
+          compact ? "w-4 h-4" : "w-5 h-5",
+          active ? "text-on-primary" : "text-sidebar-muted group-hover:text-white"
+        )}
+      >
         <item.icon className={compact ? "w-4 h-4" : "w-[18px] h-[18px]"} />
       </span>
-      {!collapsed && <span className={compact ? "text-xs" : "text-sm"}>{item.label}</span>}
+      {!collapsed && (
+        <span className="truncate leading-none">{item.label}</span>
+      )}
     </button>
   );
 }
@@ -105,88 +108,104 @@ export default function Sidebar({ currentPage, onPageChange }: SidebarProps) {
       {mobileNavOpen && (
         <div
           onClick={closeMobileNav}
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm z-40 lg:hidden animate-in fade-in duration-200"
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-40 lg:hidden animate-in fade-in duration-200"
         />
       )}
       <aside
         className={cn(
-          'fixed left-0 top-0 h-full bg-surface border-r border-outline-variant flex flex-col py-8 z-50 transition-all duration-300',
-          collapsed ? 'w-20 px-2' : 'w-64 px-4',
+          'fixed left-0 top-0 h-full bg-sidebar border-r border-sidebar-line flex flex-col py-6 z-50 transition-all duration-300 shadow-[8px_0_24px_rgba(15,39,68,0.08)]',
+          collapsed ? 'w-20 px-2' : 'w-64 px-3',
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
         )}
       >
-      <button
-        onClick={toggleCollapsed}
-        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        className="icon-glow hidden lg:flex absolute top-9 -right-3 w-6 h-6 rounded-full bg-surface-container-lowest border border-outline-variant shadow-soft items-center justify-center text-on-surface-variant hover:text-white hover:bg-primary hover:border-primary hover:scale-110 active:scale-95 transition-all duration-200 z-10"
-      >
-        <ChevronLeft className={cn("w-3.5 h-3.5 transition-transform duration-300", collapsed && "rotate-180")} />
-      </button>
-
-      <div className={cn('mb-8 flex items-center gap-2.5', collapsed ? 'px-1 justify-center' : 'px-4')}>
-        <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center shrink-0 shadow-soft">
-          <ClipboardCheck className="w-[18px] h-[18px] text-white" />
-        </div>
-        {!collapsed && (
-          <h1 className="text-base font-black text-on-surface leading-tight">Digital Quality Checklist</h1>
-        )}
-      </div>
-
-      <nav className="flex-1 flex flex-col gap-1 overflow-y-auto">
-        {topNavItems.map((item) => (
-          <NavButton key={item.page} item={item} active={currentPage === item.page} collapsed={collapsed} onClick={handleNavigate} />
-        ))}
-
-        {collapsed ? (
-          <NavButton
-            item={{ label: 'IQC Inspections', icon: PackageSearch, page: 'IQCActive' }}
-            active={IQC_PAGES.includes(currentPage)}
-            collapsed={collapsed}
-            onClick={handleNavigate}
-          />
-        ) : (
-          <div className="mt-3 mb-1">
-            <p className="px-3 mb-1.5 text-[10px] font-black text-on-surface-variant uppercase tracking-[0.2em] flex items-center gap-1.5">
-              <PackageSearch className="w-3.5 h-3.5" /> IQC
-            </p>
-            <div className="flex flex-col gap-1 pl-3 border-l-2 border-outline-variant/40 ml-[22px]">
-              {iqcNavItems.map((item) => (
-                <NavButton key={item.page} item={item} active={currentPage === item.page} collapsed={false} compact onClick={handleNavigate} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {topNavItems.length > 0 && <div className="h-px bg-outline-variant my-2" />}
-
-        {bottomNavItems.map((item) => (
-          <NavButton key={item.page} item={item} active={currentPage === item.page} collapsed={collapsed} onClick={handleNavigate} />
-        ))}
-      </nav>
-
-      <div className="pt-4 border-t border-outline-variant space-y-4">
-        <div className={cn('flex items-center gap-3', collapsed ? 'justify-center' : 'px-4')}>
-          <Avatar name={user?.displayName} />
-          {!collapsed && (
-            <div className="overflow-hidden flex-1">
-              <p className="text-sm font-bold text-on-surface truncate">{user?.displayName || 'Inspector'}</p>
-              <p className="text-[10px] uppercase font-bold text-on-surface-variant truncate tracking-wider">Active Portal</p>
-            </div>
-          )}
-        </div>
-
+        {/* Collapse toggle button on edge */}
         <button
-          onClick={() => authService.logout()}
-          title={collapsed ? 'Sign Out' : undefined}
-          className={cn(
-            "w-full flex items-center gap-3 py-3 text-red-500 hover:bg-red-50 rounded-lg transition-all text-sm font-bold uppercase tracking-widest min-h-[48px]",
-            collapsed ? "justify-center px-0" : "px-4"
-          )}
+          onClick={toggleCollapsed}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          className="hidden lg:flex absolute top-10 -right-5 w-10 h-10 rounded-full bg-sidebar border border-sidebar-line shadow-elevated items-center justify-center text-sidebar-muted hover:text-white hover:bg-secondary hover:border-secondary hover:scale-105 active:scale-95 transition-all duration-200 z-20"
         >
-          <LogOut className="w-4 h-4" />
-          {!collapsed && 'Sign Out'}
+          <ChevronLeft className={cn("w-3.5 h-3.5 transition-transform duration-300", collapsed && "rotate-180")} />
         </button>
-      </div>
+
+        {/* Brand header */}
+        <div className={cn('mb-8 flex items-center gap-3', collapsed ? 'px-1 justify-center' : 'px-3')}>
+          <div className="w-11 h-11 rounded-xl bg-primary flex items-center justify-center shrink-0 shadow-md shadow-primary/30">
+            <ClipboardCheck className="w-6 h-6 text-on-primary" />
+          </div>
+          {!collapsed && (
+            <h1 className="text-[15px] font-black text-white tracking-tight leading-snug">
+              Digital Quality Checklist
+            </h1>
+          )}
+        </div>
+
+        {/* Navigation list */}
+        <nav className="flex-1 flex flex-col gap-1 overflow-y-auto pr-0.5">
+          {topNavItems.map((item) => (
+            <NavButton
+              key={item.page}
+              item={item}
+              active={currentPage === item.page}
+              collapsed={collapsed}
+              onClick={handleNavigate}
+            />
+          ))}
+
+          {collapsed ? (
+            <NavButton
+              item={{ label: 'IQC Inspections', icon: PackageSearch, page: 'IQCActive' }}
+              active={IQC_PAGES.includes(currentPage)}
+              collapsed={collapsed}
+              onClick={handleNavigate}
+            />
+          ) : (
+            <div className="mt-2.5 mb-1">
+              <div className="px-3 mb-2 flex items-center gap-2 text-[11px] font-bold text-sidebar-muted uppercase tracking-[0.16em]">
+                <PackageSearch className="w-4 h-4 text-sidebar-muted" />
+                <span>IQC</span>
+              </div>
+              <div className="flex flex-col gap-1 pl-4 border-l border-sidebar-line ml-4 my-1">
+                {iqcNavItems.map((item) => (
+                  <NavButton
+                    key={item.page}
+                    item={item}
+                    active={currentPage === item.page}
+                    collapsed={false}
+                    compact
+                    onClick={handleNavigate}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {topNavItems.length > 0 && <div className="h-px bg-sidebar-line my-5 mx-2" />}
+
+          {bottomNavItems.map((item) => (
+            <NavButton
+              key={item.page}
+              item={item}
+              active={currentPage === item.page}
+              collapsed={collapsed}
+              onClick={handleNavigate}
+            />
+          ))}
+        </nav>
+
+        {/* Footer actions */}
+        <div className="pt-4 mt-auto border-t border-sidebar-line">
+          <button
+            onClick={() => authService.logout()}
+            title={collapsed ? 'Sign Out' : undefined}
+            className={cn(
+              "w-full flex items-center gap-3 py-3 text-sidebar-muted hover:text-white hover:bg-white/7 rounded-lg transition-all duration-150 text-sm font-medium min-h-[46px]",
+              collapsed ? "justify-center px-0" : "px-3"
+            )}
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {!collapsed && <span>Sign Out</span>}
+          </button>
+        </div>
       </aside>
     </>
   );

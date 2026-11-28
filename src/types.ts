@@ -57,7 +57,7 @@ export interface Project {
   createdAt: string;
 }
 
-export type WorkflowStatus = 'Draft' | 'Submitted' | 'Review' | 'Approved' | 'Rejected' | 'Rework' | 'Published' | 'Obsolete';
+export type WorkflowStatus = 'Draft' | 'Submitted' | 'Review' | 'Approved' | 'Rejected' | 'Rework' | 'Published' | 'Obsolete' | 'Completed';
 
 export interface TemplateVersion {
   id: string;
@@ -102,6 +102,32 @@ export interface Template {
   iqcComponentName?: string;
   iqcUom?: string;
   iqcSpecification?: string;
+  /** Fixed, approved field configuration for an IQC inspection record. */
+  iqcInspectionFields?: IQCInspectionTemplateField[];
+  /** Which creation path produced this template — BOM-derived or manually entered. */
+  iqcCreationMode?: 'withBom' | 'withoutBom';
+  /** Values entered on the Create IQC Inspection Template form, keyed by IQCInspectionTemplateField.key. */
+  iqcTemplateValues?: Record<string, string>;
+  // --- IQC revision audit trail (one common IQC template; each revision is its own record) ---
+  // Workflow: Draft -> Submitted (for review) -> Review (reviewed) -> Approved; Rework = sent back.
+  preparedByName?: string;
+  submittedAt?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  changeRemarks?: string;
+}
+
+export type IQCInspectionFieldInputType = 'Text box' | 'Date picker' | 'Dropdown' | 'Number field' | 'Multi-line text box';
+
+/** A versioned field definition; it describes a record field but never stores inspection values. */
+export interface IQCInspectionTemplateField {
+  key: string;
+  label: string;
+  inputType: IQCInspectionFieldInputType;
+  optional?: boolean;
+  options?: string[];
 }
 
 export type FieldType =
@@ -290,10 +316,14 @@ export interface IQCComponentInspection {
   templateId?: string;
   templateName?: string;
   templateRevision?: string; // frozen at creation — later template revisions never retroactively change this
+  templateFieldConfiguration?: IQCInspectionTemplateField[]; // frozen approved IQC field definition used to create this record
   items: ChecklistItem[];    // deep-copied from the linked template at creation time — the "Inspection Details"
   receivedQty?: number;
   acceptedQty?: number;
   rejectedQty?: number;
+  reworkQty?: number;
+  reworkReason?: string;
+  reworkExpectedDate?: string;
   rejectionNumber?: string; // IQC Log "Rejection Number (If applicable)"
   disposition: QuantityDisposition;
   instrumentUsed?: string;
@@ -301,6 +331,7 @@ export interface IQCComponentInspection {
   serialNumber?: string;          // IQC Log "Serial Number (If Applicable)" — kept in sync as a join of serialNumbers below
   serialNumbers?: string[];       // one entry per received unit, when requiresSerialNumber and Received Qty > 1
   remarks?: string;
+  inspectionDetails?: string; // IQC Log "Inspection Details" — Visual / Dimension Visual / Functional Test
   status: 'Pending' | 'In Progress' | 'Completed';
   updatedAt: string;
 }
@@ -317,6 +348,14 @@ export interface IQCInspection {
   grnNo?: string;          // IQC Log "GRN No."
   inspectionDate?: string; // IQC Log "Inspection Date"
   inspector: string;       // IQC Log "Inspected By"
+  // IQC template revision applied to this inspection — frozen at creation for traceability.
+  templateId?: string;
+  templateName?: string;
+  templateRevision?: string;
+  site?: string;            // Site of the inspection (CDAC, KSIDC, KINFRA)
+  category?: string;        // Category (Cleantech, Medical) — the project's division
+  /** Set when created on the With BOM / Without BOM form (one component); absent for legacy multi-component inspections. */
+  iqcCreationMode?: 'withBom' | 'withoutBom';
   components: IQCComponentInspection[];
   status: WorkflowStatus;
   createdBy: string;
@@ -330,6 +369,8 @@ export interface IQCInspection {
   reviewedBy?: string;
   reviewedByName?: string;
   reviewedAt?: string;
+  /** Base-64 data-URL images attached to this inspection record (e.g. defect photos). */
+  images?: string[];
 }
 
 /**

@@ -2,7 +2,12 @@
 @import "tw-animate-css";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* Typography scale: strong but not heavy titles, gentle tracking — one system for every screen. */
+  --font-weight-black: 700;
+  --tracking-tighter: -0.025em;
+  --tracking-tight: -0.015em;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 
   --color-primary: var(--primary);
@@ -41,8 +46,17 @@
   --color-warning-container: #fef3c7;
   --color-error: #dc2626;
   --color-error-container: #fee2e2;
+  --color-info: #2563eb;
+  --color-info-container: #e8f0fe;
 
-  --shadow-soft: 0px 2px 8px rgba(15, 23, 42, 0.04), 0px 1px 2px rgba(15, 23, 42, 0.04);
+  /* Navigation shell — a fixed deep-navy sidebar, independent of the accent palette. */
+  --color-sidebar: #0f2744;
+  --color-sidebar-fg: #c6d1e3;
+  --color-sidebar-muted: #7d8fac;
+  --color-sidebar-active: #1d4372;
+  --color-sidebar-line: rgb(255 255 255 / 0.09);
+
+  --shadow-soft: 0px 1px 3px rgba(15, 39, 68, 0.06), 0px 1px 2px rgba(15, 39, 68, 0.04);
   --shadow-elevated: 0px 8px 24px rgba(15, 23, 42, 0.08);
   --shadow-overlay: 0px 20px 48px rgba(15, 23, 42, 0.16);
 }
@@ -54,30 +68,30 @@
   --on-primary: #ffffff;
   --on-primary-container: #eaf7ef;
 
-  --secondary: #16302a;
-  --secondary-container: #234739;
+  --secondary: #0f2744;
+  --secondary-container: #1d4372;
   --on-secondary: #ffffff;
-  --on-secondary-container: #dcebe3;
+  --on-secondary-container: #dbe6f5;
 
   --tertiary: #0f766e;
   --tertiary-container: #14b8a6;
   --on-tertiary: #ffffff;
   --on-tertiary-container: #ecfdf7;
 
-  --surface: #f7f8f4;
-  --surface-dim: #e7e9e2;
-  --surface-bright: #f7f8f4;
+  --surface: #f5f7fb;
+  --surface-dim: #e6ebf2;
+  --surface-bright: #f5f7fb;
   --surface-container-lowest: #ffffff;
-  --surface-container-low: #f1f3ed;
-  --surface-container: #ecefe6;
-  --surface-container-high: #e5e8de;
-  --surface-container-highest: #dee2d6;
+  --surface-container-low: #f1f4f9;
+  --surface-container: #e9eef5;
+  --surface-container-high: #e2e8f0;
+  --surface-container-highest: #d9e1ec;
 
-  --on-surface: #12211a;
-  --on-surface-variant: #5b6b60;
+  --on-surface: #0f1b2d;
+  --on-surface-variant: #5a6779;
 
-  --outline: #8fa096;
-  --outline-variant: #e1e5db;
+  --outline: #94a3b8;
+  --outline-variant: #e2e8f0;
 }
 
 @layer base {
@@ -94,7 +108,7 @@
 
 @layer components {
   .bento-card {
-    @apply bg-surface-container-lowest border border-outline-variant rounded-2xl p-6 shadow-soft transition-all duration-200;
+    @apply bg-surface-container-lowest border border-outline-variant rounded-xl p-6 shadow-soft transition-all duration-200;
   }
 
   .bento-card-hover {

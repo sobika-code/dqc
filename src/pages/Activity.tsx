@@ -3,9 +3,10 @@ import { activityService } from '../services/activityService';
 import { Activity } from '../types';
 import { Clock, FileText, RefreshCw, Trash2, AlertCircle, ChevronRight, ArrowLeft } from 'lucide-react';
 import { cn } from '../lib/utils';
+import BackButton from '@/src/components/ui/BackButton';
 import { motion, AnimatePresence } from 'framer-motion';
 
-export default function ActivityView() {
+export default function ActivityView({ onBack }: { onBack?: () => void }) {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -64,7 +65,8 @@ export default function ActivityView() {
   }
 
   return (
-    <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="space-y-8 animate-in fade-in slide-in-from-left-4 duration-200 ease-out">
+      {onBack && <BackButton onClick={onBack} />}
       <div className="flex justify-between items-end">
         <div className="space-y-1">
           <h1 className="text-3xl font-black text-on-surface tracking-tighter">System Audit Log</h1>

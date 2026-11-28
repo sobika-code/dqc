@@ -36,32 +36,35 @@ import {
   SlidersHorizontal,
   Ruler,
   XCircle,
-  Archive
+  Archive,
+  FileText,
+  Hourglass,
+  Check
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { templateService } from '@/src/services/templateService';
 import { projectService } from '@/src/services/projectService';
-import { Template, ChecklistItem, FieldType, ImageEvidencePolicy, Project, WorkflowStatus, TemplateVersion } from '@/src/types';
+import { userService } from '@/src/services/userService';
+import { Template, ChecklistItem, FieldType, ImageEvidencePolicy, Project, User, WorkflowStatus, TemplateVersion, IQCInspectionTemplateField } from '@/src/types';
 import { currentUser } from '@/src/lib/session';
 import { motion, AnimatePresence, Reorder, useDragControls } from 'framer-motion';
 import { toast } from '@/src/lib/toast';
 import Dropdown from '@/src/components/ui/Dropdown';
+import BackButton from '@/src/components/ui/BackButton';
 import { genId, toLetter, countCheckpoints, groupChecklistItems, pluralize, parseCheckTypes } from '@/src/lib/checklistHierarchy';
 import { formatRevision } from '@/src/lib/versioning';
+import IQCTwoPathForm, { createIQCInspectionFields, IQC_INPUT_CLASS, IQCFormApi } from '@/src/components/iqc/IQCTwoPathForm';
 
 type ViewMode = 'list' | 'editor';
 
-export default function Templates() {
+export default function Templates({ onBack }: { onBack?: () => void }) {
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [templates, setTemplates] = useState<Template[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingTemplate, setEditingTemplate] = useState<Partial<Template> | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [projectFilter, setProjectFilter] = useState('');
-  const [moduleFilter, setModuleFilter] = useState<'All' | 'IPQC' | 'IQC'>('All');
-  const [selectedQuickViewTemplate, setSelectedQuickViewTemplate] = useState<Template | null>(null);
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(new Set());
   const [isLockedView, setIsLockedView] = useState(false);
   const [revisingFrom, setRevisingFrom] = useState<Template | null>(null);
@@ -78,26 +81,39 @@ export default function Templates() {
 
   const fetchData = async () => {
     setLoading(true);
-    const [tData, pData] = await Promise.all([
+    const [tData, pData, uData] = await Promise.all([
       templateService.getTemplates(),
-      projectService.getProjects()
+      projectService.getProjects(),
+      userService.getUsers(),
     ]);
     setTemplates(tData);
     setProjects(pData);
+    setUsers(uData);
     setLoading(false);
   };
 
   const handleCreateNew = () => {
+    // The IQC template is ONE common document: once any revision exists, open
+    // the revision in progress (or the latest one) instead of starting a second template.
+    const iqcRevisions = sortIQCRevisions(templates.filter(t => t.moduleType === 'IQC'));
+    if (iqcRevisions.length) {
+      const target = iqcRevisions.find(t => IQC_IN_PROGRESS.includes(t.status)) || iqcRevisions[0];
+      toast.info('There is one common IQC template', `Opened ${target.revision || formatRevision(target.revisionNumber ?? 1)}.`);
+      handleEdit(target);
+      return;
+    }
     setEditingTemplate({
       name: '',
       category: 'General',
       description: '',
       items: [],
       status: 'Draft',
-      revisionNumber: 0,
+      revisionNumber: 1,
+      revision: formatRevision(1),
       // Defaults straight to IQC while this build is IQC-only (see Module toggle below,
       // which hides the IPQC option for new templates the same way).
       moduleType: 'IQC',
+      iqcInspectionFields: createIQCInspectionFields(users, projects),
     });
     setIsLockedView(false);
     setRevisingFrom(null);
@@ -110,7 +126,8 @@ export default function Templates() {
     // with a "Create New Revision" action instead of the editable form, so
     // existing inspections that reference this exact revision can never be
     // silently altered by editing it in place.
-    setIsLockedView(template.status === 'Published' || template.status === 'Obsolete');
+    // IQC revisions render read-only inside their own editor (with revision history) instead.
+    setIsLockedView(template.moduleType !== 'IQC' && (template.status === 'Published' || template.status === 'Obsolete'));
     setRevisingFrom(null);
     setViewMode('editor');
   };
@@ -125,7 +142,7 @@ export default function Templates() {
     // created against. Dropping `id` is what routes handleSave to
     // createTemplate instead of updateTemplate.
     const { id, createdAt, updatedAt, ...draft } = original;
-    setEditingTemplate({ ...draft, status: 'Draft' });
+    setEditingTemplate({ ...draft, status: 'Draft', revisionNumber: (original.revisionNumber ?? 0) + 1 });
     setIsLockedView(false);
   };
 
@@ -145,6 +162,11 @@ export default function Templates() {
   };
 
   const handleDelete = async (id: string, name: string) => {
+    const target = templates.find(t => t.id === id);
+    if (target?.moduleType === 'IQC' && target.status !== 'Draft') {
+      toast.error('IQC template revisions cannot be deleted', 'Only an unsubmitted Draft revision can be deleted — submitted and approved revisions are controlled records.');
+      return;
+    }
     if (confirm(`Are you sure you want to delete "${name}"?`)) {
       await templateService.deleteTemplate(id, name);
       toast.success('Template deleted', `${name} was removed.`);
@@ -152,21 +174,93 @@ export default function Templates() {
     }
   };
 
-  const handleSave = async (status: WorkflowStatus = 'Draft') => {
-    if (!editingTemplate?.name) {
+  /**
+   * Opens a not-yet-approved revision for editing in place (it has not consumed a
+   * revision number yet). Submitted/Reviewed revisions return to Draft when saved.
+   */
+  const openIQCRevisionEditable = (t: Template) => {
+    setEditingTemplate({ ...t, status: t.status === 'Rework' ? 'Rework' : 'Draft', revision: t.revision || formatRevision(t.revisionNumber || 1) });
+    setIsLockedView(false);
+    setRevisingFrom(null);
+    setViewMode('editor');
+  };
+
+  /** Editing an approved IQC revision: starts the next revision as a new Draft record (Rev 01 -> Rev 02 ...). */
+  const handleNewIQCRevision = (from: Template) => {
+    const iqcRevisions = templates.filter(t => t.moduleType === 'IQC');
+    const open = iqcRevisions.find(t => IQC_IN_PROGRESS.includes(t.status));
+    if (open) {
+      toast.info('A revision is already in progress', `Opened ${open.revision || formatRevision(open.revisionNumber || 1)} for editing.`);
+      openIQCRevisionEditable(open);
+      return;
+    }
+    const next = Math.max(...iqcRevisions.map(t => t.revisionNumber ?? 0)) + 1;
+    const { id, createdAt, updatedAt, createdBy, preparedByName, reviewedByName, reviewedAt, approvedByName, approvedAt, changeRemarks, ...rest } = from;
+    setEditingTemplate({ ...rest, status: 'Draft', revisionNumber: next, revision: formatRevision(next) });
+    setIsLockedView(false);
+    setRevisingFrom(null);
+  };
+
+  /** IQC revision workflow: Draft -> Submitted -> Review (reviewed) -> Approved; Rework = sent back. */
+  const handleIQCSave = async (status: WorkflowStatus, overrides: Partial<Template> = {}) => {
+    const draft = { ...editingTemplate, ...overrides } as Partial<Template>;
+    const me = currentUser.displayName || 'User';
+    // Document control: each step is signed by the person holding that role in Users & Roles.
+    const holderOf = (role: string) => users.find(u => u.role === role && u.status !== 'Inactive')?.name || me;
+    const preparer = holderOf(IQC_TEMPLATE_DOC.preparedBy);
+    const qualityHead = holderOf(IQC_TEMPLATE_DOC.reviewedBy);
+    const now = new Date().toISOString();
+    const revisionNumber = draft.revisionNumber || 1;
+    const revision = formatRevision(revisionNumber);
+    const stamp: Partial<Template> =
+      status === 'Draft' ? { preparedByName: preparer }
+      : status === 'Submitted' ? { preparedByName: preparer, submittedAt: now, reviewedByName: undefined, reviewedAt: undefined, approvedByName: undefined, approvedAt: undefined }
+      : status === 'Review' ? { reviewedByName: qualityHead, reviewedAt: now }
+      : status === 'Approved' ? { approvedByName: qualityHead, approvedAt: now }
+      : {};
+    const versions = status === 'Approved'
+      ? [...(draft.versions || []), { id: `v-${Date.now()}`, version: revision, date: now, author: me, changes: draft.changeRemarks || 'Initial release' }]
+      : draft.versions;
+
+    setIsSaving(true);
+    try {
+      const data = { ...draft, ...stamp, status, revisionNumber, revision, items: draft.items || [], versions } as Template;
+      let id = draft.id;
+      if (id) await templateService.updateTemplate(id, data);
+      else id = await templateService.createTemplate(data);
+      if (status !== 'Draft') await templateService.updateStatus(id, status);
+      if (status === 'Approved') await templateService.obsoletePreviousIQCRevisions(id);
+
+      const messages: Partial<Record<WorkflowStatus, string>> = {
+        Draft: 'Draft saved', Submitted: 'Submitted for review', Review: 'Marked as reviewed',
+        Approved: 'Approved — now the Current Active IQC Template', Rework: 'Sent back to preparer',
+      };
+      toast.success(messages[status] || 'Template saved', `IQC Inspection Template ${revision}`);
+      setViewMode('list');
+      fetchData();
+    } catch (e: any) {
+      toast.error('Error saving template', e?.message || 'Please try again.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSave = async (status: WorkflowStatus = 'Draft', overrides?: Partial<Template>) => {
+    const draft = overrides ? { ...editingTemplate, ...overrides } : editingTemplate;
+    if (!draft?.name) {
       toast.error('Template name is required');
       return;
     }
     
     setIsSaving(true);
     try {
-      let finalProjectId = editingTemplate.projectId;
+      let finalProjectId = draft.projectId;
       
       // Handle on-the-fly project creation if requested
       if (finalProjectId === 'create') {
         const newProject = await projectService.createProject({
-          name: `${editingTemplate.name} Project`,
-          division: editingTemplate.category || 'General',
+          name: `${draft.name} Project`,
+          division: draft.category || 'General',
           version: 'V1.0',
           deadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
           status: 'Pending'
@@ -178,15 +272,18 @@ export default function Templates() {
       // iteration doesn't consume a revision. Publishing a template that was
       // already Published (i.e. via "Create New Revision") bumps the
       // counter; a first-time publish just locks in the current number.
-      let updatedVersions = editingTemplate.versions || [];
-      let revisionNumber = editingTemplate.revisionNumber ?? 0;
-      let revisionLabel = editingTemplate.revision;
+      let updatedVersions = draft.versions || [];
+      let revisionNumber = draft.revisionNumber ?? 0;
+      let revisionLabel = draft.revision;
       const isPublishing = status === 'Published';
-      const isNewRevisionPublish = isPublishing && !!revisingFrom;
+      // A new-revision draft already carries its bumped number (see
+      // handleStartNewRevision), so this still holds when it is approved
+      // later, after revisingFrom is gone.
+      const isNewRevisionPublish = isPublishing && (!!revisingFrom || revisionNumber > 0);
 
       if (isPublishing) {
-        if (isNewRevisionPublish) {
-          revisionNumber = (revisingFrom!.revisionNumber ?? 0) + 1;
+        if (revisingFrom) {
+          revisionNumber = (revisingFrom.revisionNumber ?? 0) + 1;
         }
         revisionLabel = formatRevision(revisionNumber);
 
@@ -201,24 +298,27 @@ export default function Templates() {
       }
 
       const data = {
-        ...editingTemplate,
+        ...draft,
+        ...(draft.moduleType === 'IQC' ? {
+          iqcInspectionFields: draft.iqcInspectionFields || createIQCInspectionFields(users, projects),
+        } : {}),
         projectId: finalProjectId,
         status,
-        items: editingTemplate.items || [],
+        items: draft.items || [],
         versions: updatedVersions,
         revisionNumber,
         revision: revisionLabel,
       } as any;
 
-      if (editingTemplate.id) {
-        await templateService.updateTemplate(editingTemplate.id, data);
+      if (draft.id) {
+        await templateService.updateTemplate(draft.id, data);
       } else {
         await templateService.createTemplate(data);
       }
 
       toast.success(
         status === 'Published' ? `Template published (${revisionLabel})` : 'Template saved',
-        editingTemplate.name
+        draft.name
       );
       setRevisingFrom(null);
       setViewMode('list');
@@ -388,214 +488,83 @@ export default function Templates() {
   }
 
   if (viewMode === 'list') {
-    const filteredTemplates = templates.filter(t =>
-      (t.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        t.description?.toLowerCase().includes(searchQuery.toLowerCase())) &&
-      (!projectFilter || t.projectId === projectFilter) &&
-      (moduleFilter === 'All' || (t.moduleType || 'IPQC') === moduleFilter)
-    );
+    const iqcRevisions = sortIQCRevisions(templates.filter(t => t.moduleType === 'IQC'));
+    // Current = latest approved revision; until one is approved, the latest revision.
+    const current = iqcRevisions.find(isApprovedIQCRevision) || iqcRevisions[0] || null;
+    const currentApproved = !!current && isApprovedIQCRevision(current);
+    const docFields: { label: string; value: React.ReactNode }[] = current ? [
+      { label: 'Template Name', value: IQC_TEMPLATE_DOC.name },
+      { label: 'Document No.', value: current.docNo || IQC_TEMPLATE_DOC.docNo },
+      { label: 'Current Revision', value: <span className="inline-block px-2.5 py-0.5 rounded-full text-xs font-black border bg-info-container text-info border-info/20">{current.revision || formatRevision(current.revisionNumber || 1)}</span> },
+      { label: 'Status', value: <IQCStatusBadge template={current} /> },
+      { label: 'Effective Date', value: currentApproved ? formatDocDate(current.approvedAt || current.updatedAt) : '—' },
+      { label: 'Prepared By', value: <SignatoryCell role={IQC_TEMPLATE_DOC.preparedBy} name={current.preparedByName} /> },
+      { label: 'Reviewed By', value: <SignatoryCell role={IQC_TEMPLATE_DOC.reviewedBy} name={current.reviewedByName} /> },
+      { label: 'Approved By', value: <SignatoryCell role={IQC_TEMPLATE_DOC.approvedBy} name={current.approvedByName} /> },
+    ] : [];
 
     return (
-      <div className="space-y-8 animate-in fade-in duration-500">
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-end gap-4">
-          <div>
-            <h1 className="text-3xl font-black text-on-surface tracking-tighter">Inspection Templates</h1>
+      <div className="space-y-6 animate-in fade-in slide-in-from-left-4 duration-200 ease-out">
+        {onBack && <BackButton onClick={onBack} />}
+        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
+          <div className="flex items-center gap-4">
+            <span className="w-14 h-14 rounded-2xl bg-primary/10 text-primary flex items-center justify-center shrink-0"><FileText className="w-7 h-7" /></span>
+            <div>
+              <h1 className="text-3xl font-black text-on-surface tracking-tighter">IQC Inspection Templates</h1>
+              <p className="text-sm text-on-surface-variant font-medium">Manage the controlled IQC inspection template and its revisions.</p>
+            </div>
           </div>
           <button
             onClick={handleCreateNew}
-            className="btn-press bg-primary hover:primary-container text-white px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg text-sm uppercase tracking-widest min-h-[48px] shrink-0"
+            className="btn-press bg-primary hover:primary-container text-white px-6 py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all shadow-lg text-sm min-h-[48px] shrink-0"
           >
             <PlusIcon className="w-4 h-4" />
-            New Template
+            Create IQC Inspection Template
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-4">
-          <div className="relative max-w-md flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-on-surface-variant" />
-            <input
-              type="text"
-              placeholder="Search templates..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2.5 bg-surface-container-low border border-outline-variant rounded-xl text-sm font-medium outline-none focus:ring-2 focus:ring-primary/20 transition-all text-on-surface"
-            />
+        <section className="bento-card !p-0 overflow-hidden">
+          <div className="flex items-center gap-3 px-6 py-4 border-b border-outline-variant">
+            <span className="w-9 h-9 rounded-xl bg-success/10 text-success flex items-center justify-center"><FileText className="w-5 h-5" /></span>
+            <h2 className="text-lg font-bold text-on-surface">Current IQC Template</h2>
           </div>
-          <Dropdown
-            value={projectFilter}
-            onChange={setProjectFilter}
-            icon={Filter}
-            className="sm:w-64"
-            options={[
-              { value: '', label: 'All Projects' },
-              ...projects.map((p) => ({ value: p.id, label: `${p.division} — ${p.name}` })),
-            ]}
-          />
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* IPQC filter hidden while this build is IQC-only — "All" still covers any
-              legacy IPQC templates already in storage, it's just not a dedicated tab. */}
-          {(['All', 'IQC'] as const).map(m => (
-            <button
-              key={m}
-              onClick={() => setModuleFilter(m)}
-              className={cn(
-                "px-4 py-2 rounded-full text-xs font-bold uppercase tracking-widest transition-all shrink-0 min-h-[36px]",
-                moduleFilter === m
-                  ? "bg-primary text-white shadow-sm"
-                  : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high"
-              )}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredTemplates.map((t) => (
-            <motion.div
-              layoutId={t.id}
-              key={t.id}
-              className="bento-card group hover:border-primary/50 transition-all cursor-pointer relative overflow-hidden"
-              onClick={() => handleEdit(t)}
-            >
-              <div className="flex justify-between items-start mb-4">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <div className={cn(
-                    "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border",
-                    t.moduleType === 'IQC' ? "bg-secondary/10 text-secondary border-secondary/20" : "bg-surface-container-low text-on-surface-variant border-outline-variant"
-                  )}>
-                    {t.moduleType === 'IQC' ? 'IQC' : 'IPQC'}
+          {current ? (
+            <>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-5 px-6 py-5">
+                {docFields.map(f => (
+                  <div key={f.label} className="space-y-1 min-w-0">
+                    <dt className="text-xs font-semibold text-on-surface-variant">{f.label}</dt>
+                    <dd className="text-sm font-bold text-on-surface break-words">{f.value}</dd>
                   </div>
-                  <div className={cn(
-                    "px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border",
-                    t.status === 'Published' ? "bg-green-50 text-green-700 border-green-100"
-                      : t.status === 'Obsolete' ? "bg-outline/10 text-outline border-outline/20"
-                      : "bg-primary/5 text-primary border-primary/10"
-                  )}>
-                    {t.status}
-                  </div>
-                  {(t.status === 'Published' || t.status === 'Obsolete') && (
-                    <div className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border bg-surface-container-low text-on-surface-variant border-outline-variant">
-                      {t.revision || formatRevision(t.revisionNumber ?? 0)}
-                    </div>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <button 
-                    onClick={(e) => { e.stopPropagation(); handleEdit(t); }}
-                    className="icon-glow p-2 hover:bg-surface-container rounded-lg text-on-surface-variant transition-colors"
-                  >
-                    <Edit className="w-4 h-4" />
-                  </button>
-                  <button 
-                    onClick={(e) => { e.stopPropagation(); handleDelete(t.id, t.name); }}
-                    className="p-2 hover:bg-red-50 hover:text-red-500 rounded-lg text-on-surface-variant transition-colors"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-              
-              <h3 className="text-xl font-bold text-on-surface mb-1 group-hover:text-primary transition-colors">{t.name}</h3>
-              <p className="text-xs text-on-surface-variant font-medium mb-6 uppercase tracking-wider">{t.category}</p>
-              
-              <div className="flex items-center justify-between text-[10px] font-bold text-outline uppercase tracking-widest pt-4 border-t border-outline-variant">
-                <div className="flex flex-col gap-0.5">
-                  <span>{pluralize(countCheckpoints(t.items), 'Checkpoint')}</span>
-                  <span>Updated {new Date(t.updatedAt).toLocaleDateString()}</span>
-                </div>
-                <button
-                  onClick={(e) => { e.stopPropagation(); setSelectedQuickViewTemplate(t); }}
-                  className="flex items-center gap-1 px-2.5 py-1.5 bg-primary/5 hover:bg-primary/20 text-primary border border-primary/10 rounded-lg text-[9px] font-black tracking-widest uppercase transition-all shrink-0"
-                >
-                  <Eye className="w-3 h-3" />
-                  Quick View
+                ))}
+              </dl>
+              <div className="flex flex-wrap justify-end gap-3 px-6 py-4 border-t border-outline-variant">
+                <button onClick={() => handleEdit(current)}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg border border-outline-variant font-bold text-sm hover:bg-surface-container-low transition-colors">
+                  <Eye className="w-4 h-4" /> View
+                </button>
+                <button onClick={() => { if (currentApproved) handleNewIQCRevision(current); else openIQCRevisionEditable(current); setViewMode('editor'); }}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-lg border border-outline-variant font-bold text-sm hover:bg-surface-container-low transition-colors">
+                  <Edit className="w-4 h-4" /> Edit as New Revision
                 </button>
               </div>
-            </motion.div>
-          ))}
-
-          {templates.length === 0 && (
-            <div className="col-span-full py-24 text-center bento-card border-dashed">
-              <Layout className="w-12 h-12 text-outline mx-auto mb-4 opacity-20" />
-              <p className="text-on-surface-variant font-bold">No templates found. Create your first protocol to get started.</p>
-            </div>
+            </>
+          ) : (
+            <p className="px-6 py-10 text-center text-sm font-bold text-on-surface-variant">No IQC template yet. Create the IQC Inspection Template to get started.</p>
           )}
-        </div>
+        </section>
 
-        <AnimatePresence>
-          {selectedQuickViewTemplate && (
-            <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-              <motion.div 
-                initial={{ opacity: 0, scale: 0.95, y: 15 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 15 }}
-                transition={{ duration: 0.2 }}
-                className="bg-surface max-w-2xl w-full rounded-2xl border border-outline-variant shadow-xl overflow-hidden flex flex-col max-h-[85vh] text-left"
-              >
-                {/* Modal Header */}
-                <div className="px-6 py-5 border-b border-outline-variant bg-surface-container-low flex justify-between items-center bg-gradient-to-r from-primary/5 to-transparent">
-                  <div>
-                    <span className="bg-primary/10 text-primary px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-widest border border-primary/20">
-                      {selectedQuickViewTemplate.category}
-                    </span>
-                    <h3 className="text-xl font-bold text-on-surface mt-1.5">{selectedQuickViewTemplate.name}</h3>
-                  </div>
-                  <button 
-                    onClick={() => setSelectedQuickViewTemplate(null)}
-                    className="p-2 hover:bg-surface-container rounded-full text-on-surface-variant transition-colors"
-                  >
-                    <X className="w-5 h-5" />
-                  </button>
-                </div>
-
-                {/* Modal Body */}
-                <div className="px-6 py-6 overflow-y-auto space-y-6">
-                  {selectedQuickViewTemplate.description && (
-                    <div className="bg-surface-container-low p-4 rounded-xl border border-outline-variant/50">
-                      <h4 className="text-[10px] font-bold text-outline uppercase tracking-widest mb-1.5">Description</h4>
-                      <p className="text-sm text-on-surface font-medium leading-relaxed">{selectedQuickViewTemplate.description}</p>
-                    </div>
-                  )}
-
-                  <div className="space-y-4">
-                    <h4 className="text-[10px] font-bold text-outline uppercase tracking-widest">Protocol Structure</h4>
-                    <ProtocolStructureView items={selectedQuickViewTemplate.items} />
-                  </div>
-                </div>
-
-                {/* Modal Footer */}
-                <div className="px-6 py-4 border-t border-outline-variant bg-surface-container-low flex justify-between items-center text-[10px] font-bold text-outline uppercase tracking-widest">
-                  <span>Total Checkpoints: {countCheckpoints(selectedQuickViewTemplate.items)}</span>
-                  <button 
-                    onClick={() => setSelectedQuickViewTemplate(null)}
-                    className="bg-primary hover:brightness-110 text-white px-5 py-2.5 rounded-xl font-bold uppercase tracking-widest transition-all"
-                  >
-                    Close
-                  </button>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
+        {iqcRevisions.length > 0 && <IQCRevisionHistory revisions={iqcRevisions} onOpen={handleEdit} />}
       </div>
     );
   }
 
   if (isLockedView && editingTemplate) {
     return (
-      <div className="space-y-8 pb-20 animate-in slide-in-from-right duration-500">
+      <div className="space-y-6 pb-20 animate-in fade-in slide-in-from-right-4 duration-200 ease-out">
+        <BackButton onClick={() => setViewMode('list')} />
         <div className="flex flex-col sm:flex-row justify-between sm:items-end gap-4">
           <div className="flex items-center gap-6">
-            <button
-              onClick={() => setViewMode('list')}
-              className="p-3 hover:bg-surface-container rounded-full transition-colors shrink-0"
-            >
-              <ArrowLeft className="w-6 h-6" />
-            </button>
             <div>
               <div className="flex items-center gap-3 flex-wrap">
                 <h2 className="text-3xl font-black text-on-surface tracking-tighter">{editingTemplate.name}</h2>
@@ -778,24 +747,23 @@ export default function Templates() {
         editingTemplate={editingTemplate!}
         setEditingTemplate={setEditingTemplate}
         projects={projects}
+        users={users}
         isSaving={isSaving}
-        onSave={handleSave}
+        onSave={handleIQCSave}
         onBack={() => setViewMode('list')}
+        iqcRevisions={sortIQCRevisions(templates.filter(t => t.moduleType === 'IQC'))}
+        onOpenRevision={handleEdit}
+        onNewRevision={handleNewIQCRevision}
         revisingFrom={revisingFrom}
       />
     );
   }
 
   return (
-    <div className="space-y-8 pb-20 animate-in slide-in-from-right duration-500">
+    <div className="space-y-6 pb-20 animate-in fade-in slide-in-from-right-4 duration-200 ease-out">
+      <BackButton onClick={() => setViewMode('list')} />
       <div className="flex justify-between items-end">
         <div className="flex items-center gap-6">
-          <button
-            onClick={() => setViewMode('list')}
-            className="p-3 hover:bg-surface-container rounded-full transition-colors"
-          >
-            <ArrowLeft className="w-6 h-6" />
-          </button>
           <div>
             <h2 className="text-3xl font-black text-on-surface tracking-tighter">
               {revisingFrom ? `New Revision — ${formatRevision((revisingFrom.revisionNumber ?? 0) + 1)}` : editingTemplate?.id ? 'Edit Template' : 'Create Template'}
@@ -1636,80 +1604,211 @@ function SectionCard({
 
 const CHECK_TYPE_SUGGESTIONS = ['Visual Inspection', 'Dimensional Inspection', 'Functional Inspection', 'Power ON Test'];
 
-function IQCTemplateEditor({
-  editingTemplate, setEditingTemplate, projects, isSaving, onSave, onBack, revisingFrom,
-}: {
-  editingTemplate: Partial<Template>;
-  setEditingTemplate: React.Dispatch<React.SetStateAction<Partial<Template> | null>>;
-  projects: Project[];
-  isSaving: boolean;
-  onSave: (status: WorkflowStatus) => void;
-  onBack: () => void;
-  revisingFrom: Template | null;
-}) {
-  const checks = useMemo(
-    () => (editingTemplate.items || []).filter(i => !i.kind || i.kind === 'SubCheckpoint').sort((a, b) => (a.order ?? 0) - (b.order ?? 0)),
-    [editingTemplate.items]
+/** IQC revisions still moving through Draft -> Submitted -> Reviewed -> Approved (only one at a time). */
+const IQC_IN_PROGRESS: WorkflowStatus[] = ['Draft', 'Submitted', 'Review', 'Rework'];
+const IQC_STATUS_LABEL: Partial<Record<WorkflowStatus, string>> = {
+  Submitted: 'Submitted for Review', Review: 'Reviewed', Rework: 'Sent Back', Published: 'Approved',
+};
+/** Fixed document-control identity of the one common IQC template. */
+const IQC_TEMPLATE_DOC = {
+  name: 'Incoming Quality Control (IQC) Template',
+  docNo: 'F/QC/MD/003',
+  preparedBy: 'QARA Engineer',
+  reviewedBy: 'Quality Head',
+  approvedBy: 'Quality Head',
+};
+const isApprovedIQCRevision = (t: Template) => t.status === 'Approved' || t.status === 'Published';
+const DOC_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** "04 Oct 2026" — fixed three-letter months (locale formats vary, e.g. "Sept"). */
+const formatDocDate = (iso: string) => {
+  const d = new Date(iso);
+  return `${String(d.getDate()).padStart(2, '0')} ${DOC_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+};
+
+function IQCStatusBadge({ template }: { template: Template }) {
+  const tone = isApprovedIQCRevision(template) ? 'bg-success/10 text-success border-success/20'
+    : template.status === 'Obsolete' ? 'bg-error/10 text-error border-error/20'
+    : template.status === 'Draft' ? 'bg-info-container text-info border-info/20'
+    : 'bg-warning-container text-amber-700 border-warning/30';
+  return <span className={cn('inline-block px-2.5 py-0.5 rounded-full text-xs font-black border whitespace-nowrap', tone)}>{IQC_STATUS_LABEL[template.status] || template.status}</span>;
+}
+
+/** Document role, with the person who actually signed off that step (when recorded) underneath. */
+function SignatoryCell({ role, name }: { role: string; name?: string }) {
+  return (
+    <div className="leading-tight">
+      <div>{role}</div>
+      {name && <div className="text-xs text-on-surface-variant">{name}</div>}
+    </div>
   );
+}
 
-  const updateField = (updates: Partial<Template>) => setEditingTemplate(prev => ({ ...prev!, ...updates }));
+type WorkflowStepState = 'done' | 'current' | 'returned' | 'pending';
 
-  const updateCheck = (id: string, updates: Partial<ChecklistItem>) => {
-    setEditingTemplate(prev => ({ ...prev!, items: (prev?.items || []).map(i => i.id === id ? { ...i, ...updates } : i) }));
+/**
+ * Read-only progress view of a revision's document-control workflow:
+ * QARA Engineer (prepared/submitted) -> Quality Head (review) -> Quality Head (approval).
+ * Purely derived from the revision's status and audit fields — it changes nothing.
+ */
+function IQCApprovalWorkflow({ template }: { template: Partial<Template> }) {
+  const status = template.status || 'Draft';
+  const approved = status === 'Approved' || status === 'Published' || status === 'Obsolete';
+  const reviewed = approved || status === 'Review';
+  const submitted = reviewed || status === 'Submitted';
+  const when = (iso?: string) => {
+    if (!iso) return undefined;
+    const d = new Date(iso);
+    return `${formatDocDate(iso)}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   };
 
-  const addCheck = () => {
-    const newItem: ChecklistItem = {
-      id: genId('chk'),
-      label: '',
-      type: 'PassFailNA',
-      required: true,
-      checkType: 'Visual Inspection',
-      allowRemarks: true,
-      order: checks.length ? Math.max(...checks.map(c => c.order ?? 0)) + 1 : 0,
-    };
-    setEditingTemplate(prev => ({ ...prev!, items: [...(prev?.items || []), newItem] }));
-  };
+  const steps: { role: string; name?: string; state: WorkflowStepState; label: string; date?: string }[] = [
+    {
+      role: IQC_TEMPLATE_DOC.preparedBy,
+      name: template.preparedByName,
+      state: submitted ? 'done' : status === 'Rework' ? 'returned' : 'current',
+      label: submitted ? 'Submitted for Review' : status === 'Rework' ? 'Sent back for correction' : 'Draft in preparation',
+      date: submitted ? when(template.submittedAt) : undefined,
+    },
+    {
+      role: `${IQC_TEMPLATE_DOC.reviewedBy} (Reviewer)`,
+      name: reviewed ? template.reviewedByName : undefined,
+      state: reviewed ? 'done' : status === 'Submitted' ? 'current' : 'pending',
+      label: reviewed ? 'Reviewed' : status === 'Submitted' ? 'Under Review' : 'Pending Review',
+      date: reviewed ? when(template.reviewedAt) : undefined,
+    },
+    {
+      role: `${IQC_TEMPLATE_DOC.approvedBy} (Approver)`,
+      name: approved ? template.approvedByName : undefined,
+      state: approved ? 'done' : status === 'Review' ? 'current' : 'pending',
+      label: approved ? 'Approved' : 'Pending Approval',
+      date: approved ? when(template.approvedAt) : undefined,
+    },
+  ];
+  const doneCount = steps.filter(s => s.state === 'done').length;
 
-  const duplicateCheck = (item: ChecklistItem) => {
-    setEditingTemplate(prev => ({
-      ...prev!,
-      items: [...(prev?.items || []), { ...item, id: genId('chk'), label: `${item.label} (Copy)`, order: (item.order ?? 0) + 0.5 }]
-    }));
+  const marker = (state: WorkflowStepState, n: number) => {
+    if (state === 'done') return <span className="w-10 h-10 rounded-full bg-success text-white flex items-center justify-center shadow-sm"><Check className="w-5 h-5" strokeWidth={3} /></span>;
+    if (state === 'current') return (
+      <span className="relative w-10 h-10 rounded-full bg-warning/15 text-warning border-2 border-warning flex items-center justify-center">
+        <span className="absolute inset-0 rounded-full border-2 border-warning animate-ping opacity-30" />
+        <Hourglass className="w-5 h-5" />
+      </span>
+    );
+    if (state === 'returned') return <span className="w-10 h-10 rounded-full bg-error/10 text-error border-2 border-error flex items-center justify-center"><RotateCcw className="w-5 h-5" /></span>;
+    return <span className="w-10 h-10 rounded-full bg-surface-container text-on-surface-variant border-2 border-outline-variant flex items-center justify-center font-black">{n}</span>;
   };
-
-  const deleteCheck = (id: string) => {
-    setEditingTemplate(prev => ({ ...prev!, items: (prev?.items || []).filter(i => i.id !== id) }));
-  };
-
-  const moveCheck = (id: string, direction: -1 | 1) => {
-    const idx = checks.findIndex(i => i.id === id);
-    const swapIdx = idx + direction;
-    if (swapIdx < 0 || swapIdx >= checks.length) return;
-    const a = checks[idx], b = checks[swapIdx];
-    const aOrder = a.order ?? 0, bOrder = b.order ?? 0;
-    setEditingTemplate(prev => ({
-      ...prev!,
-      items: (prev?.items || []).map(i => i.id === a.id ? { ...i, order: bOrder } : i.id === b.id ? { ...i, order: aOrder } : i)
-    }));
-  };
-
-  const handleSelectProject = (projectId: string) => {
-    const p = projects.find(x => x.id === projectId);
-    updateField({ iqcProjectId: projectId || undefined, iqcProjectName: p?.name });
+  const labelTone: Record<WorkflowStepState, string> = {
+    done: 'text-success', current: 'text-warning', returned: 'text-error', pending: 'text-on-surface-variant',
   };
 
   return (
-    <div className="space-y-8 pb-20 animate-in slide-in-from-right duration-500">
+    <section className="bento-card !p-0 overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-outline-variant">
+        <h3 className="text-lg font-bold text-on-surface">Approval Workflow</h3>
+        <span className={cn('px-3 py-1 rounded-full text-xs font-black border',
+          doneCount === 3 ? 'bg-success/10 text-success border-success/20' : 'bg-warning/10 text-warning border-warning/20')}>
+          {doneCount === 3 ? 'Completed' : `${doneCount} of 3 steps completed`}
+        </span>
+      </div>
+      <ol className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-0 px-6 py-6">
+        {steps.map((step, i) => (
+          <li key={step.role} className="relative flex md:flex-col items-start md:items-center gap-4 md:gap-3 md:text-center">
+            {/* connector to the next step */}
+            {i < steps.length - 1 && (
+              <span aria-hidden className={cn('absolute md:top-5 md:left-[calc(50%+1.75rem)] md:right-[calc(-50%+1.75rem)] md:h-0.5 md:w-auto left-5 top-12 -bottom-6 w-0.5 md:bottom-auto',
+                step.state === 'done' ? 'bg-success' : 'bg-outline-variant')} />
+            )}
+            <span className="relative z-10 shrink-0">{marker(step.state, i + 1)}</span>
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-bold text-on-surface">{step.role}</p>
+              {step.name && <p className="text-xs text-on-surface-variant">{step.name}</p>}
+              <p className={cn('text-sm font-bold', labelTone[step.state])}>{step.label}</p>
+              {step.date && <p className="text-xs text-on-surface-variant">{step.date}</p>}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** Revision History — every revision of the common IQC template; a row opens that revision. */
+function IQCRevisionHistory({ revisions, onOpen, highlightId }: { revisions: Template[]; onOpen: (template: Template) => void; highlightId?: string }) {
+  return (
+    <section className="bento-card !p-0 overflow-hidden">
+      <div className="flex items-center gap-3 px-6 py-4 border-b border-outline-variant">
+        <span className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center"><History className="w-5 h-5" /></span>
+        <h2 className="text-lg font-bold text-on-surface">Related Data</h2>
+      </div>
+      <div className="overflow-x-auto p-4">
+        <table className="w-full text-sm border border-outline-variant rounded-lg">
+          <thead className="text-left bg-surface-container-low text-on-surface-variant">
+            <tr>{['Revision', 'Date', 'Status', 'Prepared By', 'Reviewed By', 'Approved By', 'Change Remarks'].map(h => <th key={h} className="px-4 py-3 font-semibold whitespace-nowrap">{h}</th>)}</tr>
+          </thead>
+          <tbody>
+            {revisions.map(t => (
+              <tr key={t.id} onClick={() => onOpen(t)}
+                className={cn('border-t border-outline-variant cursor-pointer hover:bg-surface-container-low', t.id === highlightId && 'bg-primary/5')}>
+                <td className="px-4 py-3 font-bold whitespace-nowrap">{t.revision || formatRevision(t.revisionNumber || 1)}</td>
+                <td className="px-4 py-3 whitespace-nowrap">{formatDocDate(t.approvedAt || t.reviewedAt || t.updatedAt)}</td>
+                <td className="px-4 py-3"><IQCStatusBadge template={t} /></td>
+                <td className="px-4 py-3"><SignatoryCell role={IQC_TEMPLATE_DOC.preparedBy} name={t.preparedByName} /></td>
+                <td className="px-4 py-3"><SignatoryCell role={IQC_TEMPLATE_DOC.reviewedBy} name={t.reviewedByName} /></td>
+                <td className="px-4 py-3"><SignatoryCell role={IQC_TEMPLATE_DOC.approvedBy} name={t.approvedByName} /></td>
+                <td className="px-4 py-3">{t.changeRemarks || (t === revisions[revisions.length - 1] || (t.revisionNumber || 1) <= 1 ? 'Initial release' : '—')}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+const sortIQCRevisions = (revisions: Template[]) =>
+  [...revisions].sort((a, b) => (b.revisionNumber ?? 0) - (a.revisionNumber ?? 0) || new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+function IQCTemplateEditor({
+  editingTemplate, setEditingTemplate, projects, users, isSaving, onSave, onBack, revisingFrom,
+  iqcRevisions, onOpenRevision, onNewRevision,
+}: {
+  iqcRevisions: Template[];
+  onOpenRevision: (template: Template) => void;
+  onNewRevision: (from: Template) => void;
+  editingTemplate: Partial<Template>;
+  setEditingTemplate: React.Dispatch<React.SetStateAction<Partial<Template> | null>>;
+  projects: Project[];
+  users: User[];
+  isSaving: boolean;
+  onSave: (status: WorkflowStatus, overrides?: Partial<Template>) => void;
+  onBack: () => void;
+  revisingFrom: Template | null;
+}) {
+  const updateField = (updates: Partial<Template>) => setEditingTemplate(prev => ({ ...prev!, ...updates }));
+  return <React.Fragment key={editingTemplate.id || `new-${editingTemplate.revisionNumber}`}><IQCTemplateCreationFlow editingTemplate={editingTemplate} users={users} projects={projects} isSaving={isSaving} onSave={onSave} onBack={onBack}
+    iqcRevisions={iqcRevisions} onOpenRevision={onOpenRevision} onNewRevision={onNewRevision} /></React.Fragment>;
+
+  /* Legacy IQC checkpoint editor retained below for historical drafts. */
+  // Retained for legacy IQC drafts that may still carry the former free-form
+  // checklist data. The current IQC editor renders only the fixed field list.
+  const fields = editingTemplate.iqcInspectionFields || createIQCInspectionFields(users, projects);
+  const checks: ChecklistItem[] = [];
+  const updateCheck = () => undefined;
+  const deleteCheck = () => undefined;
+  const duplicateCheck = () => undefined;
+  const moveCheck = () => undefined;
+  const addCheck = () => undefined;
+  const handleSelectProject = (_projectId: string) => undefined;
+
+  return (
+    <div className="space-y-6 pb-20 animate-in fade-in slide-in-from-right-4 duration-200 ease-out">
       <datalist id="iqc-check-type-suggestions">
         {CHECK_TYPE_SUGGESTIONS.map(s => <option key={s} value={s} />)}
       </datalist>
 
+      <BackButton onClick={onBack} />
       <div className="flex justify-between items-end flex-wrap gap-4">
         <div className="flex items-center gap-6">
-          <button onClick={onBack} className="p-3 hover:bg-surface-container rounded-full transition-colors">
-            <ArrowLeft className="w-6 h-6" />
-          </button>
           <div>
             <h2 className="text-3xl font-black text-on-surface tracking-tighter">
               {revisingFrom ? `New Revision — ${formatRevision((revisingFrom.revisionNumber ?? 0) + 1)}` : editingTemplate.id ? 'Edit IQC Component Template' : 'Create IQC Component Template'}
@@ -1736,7 +1835,7 @@ function IQCTemplateEditor({
           <section className="bento-card space-y-6">
             <div className="flex items-center gap-2 text-primary">
               <Layers className="w-5 h-5" />
-              <h3 className="text-lg font-bold">Component Information</h3>
+              <h3 className="text-lg font-bold">IQC Inspection Field Configuration</h3>
             </div>
 
             <div className="flex flex-col gap-2">
@@ -1758,7 +1857,21 @@ function IQCTemplateEditor({
                 className="border border-outline-variant rounded-xl p-4 text-sm font-bold focus:ring-4 focus:ring-primary/10 focus:border-primary transition-all outline-none bg-surface-container-low" />
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="divide-y divide-outline-variant border border-outline-variant rounded-xl overflow-hidden">
+              {fields.map((field, index) => (
+                <div key={field.key} className="grid grid-cols-[2.25rem_minmax(0,1fr)] sm:grid-cols-[2.25rem_minmax(0,1fr)_10rem] gap-x-3 gap-y-1 p-4 bg-surface-container-low/40">
+                  <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary text-xs font-black flex items-center justify-center border border-primary/20 row-span-2">{index + 1}</span>
+                  <div className="min-w-0">
+                    <p className="text-sm font-bold text-on-surface">{field.label}</p>
+                    {field.options && field.options.length > 0 && <p className="text-xs text-on-surface-variant mt-1">{field.options.join(' · ')}</p>}
+                  </div>
+                  <span className="sm:justify-self-end self-start text-[10px] font-black uppercase tracking-widest text-primary bg-primary/10 border border-primary/20 rounded-full px-2.5 py-1">{field.inputType}</span>
+                  {field.optional && <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Optional</p>}
+                </div>
+              ))}
+            </div>
+
+            {false && <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div className="flex flex-col gap-2">
                 <label className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest">Product / Project</label>
                 <select value={editingTemplate.iqcProjectId || ''} onChange={(e) => handleSelectProject(e.target.value)}
@@ -1797,10 +1910,10 @@ function IQCTemplateEditor({
                   placeholder="e.g. 40x40x4 MM MS"
                   className="border border-outline-variant rounded-xl p-4 text-sm font-bold focus:ring-4 focus:ring-primary/10 bg-surface-container-low outline-none" />
               </div>
-            </div>
+            </div>}
           </section>
 
-          <section className="bento-card space-y-5">
+          {false && <section className="bento-card space-y-5">
             <div className="flex justify-between items-center">
               <div className="flex items-center gap-2 text-primary">
                 <CheckSquareIcon className="w-5 h-5" />
@@ -1829,7 +1942,7 @@ function IQCTemplateEditor({
               <PlusIcon className="w-4 h-4" />
               Add Checkpoint
             </button>
-          </section>
+          </section>}
         </div>
 
         <div className="col-span-12 lg:col-span-4 flex flex-col gap-8">
@@ -1838,7 +1951,7 @@ function IQCTemplateEditor({
             <div className="space-y-3 mb-8">
               <div className="flex justify-between text-xs">
                 <span className="text-outline font-bold">Total Checkpoints</span>
-                <span className="font-black">{checks.length}</span>
+                <span className="font-black">{fields.length}</span>
               </div>
               <div className="flex justify-between text-xs">
                 <span className="text-outline font-bold">Creator</span>
@@ -1893,6 +2006,128 @@ function IQCTemplateEditor({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function IQCTemplateCreationFlow({ editingTemplate, users, projects, isSaving, onSave, onBack, iqcRevisions, onOpenRevision, onNewRevision }: {
+  editingTemplate: Partial<Template>;
+  users: User[];
+  projects: Project[];
+  isSaving: boolean;
+  onSave: (status: WorkflowStatus, overrides?: Partial<Template>) => void;
+  onBack: () => void;
+  iqcRevisions: Template[];
+  onOpenRevision: (template: Template) => void;
+  onNewRevision: (from: Template) => void;
+}) {
+  const fields = useMemo(() => createIQCInspectionFields(users, projects), [users, projects]);
+  const status = editingTemplate.status || 'Draft';
+  // Only a Draft or a Sent Back revision is editable; every other revision is read-only.
+  const isReadOnly = status !== 'Draft' && status !== 'Rework';
+  const revisionLabel = editingTemplate.revision || formatRevision(editingTemplate.revisionNumber || 1);
+  const isRevision = (editingTemplate.revisionNumber || 1) > 1;
+  const activeRevision = iqcRevisions.find(t => t.status === 'Approved' || t.status === 'Published');
+  const isActive = !!editingTemplate.id && editingTemplate.id === activeRevision?.id;
+  const [changeRemarks, setChangeRemarks] = useState(editingTemplate.changeRemarks || '');
+
+  const save = (status: WorkflowStatus, { form, path, bomMeta, validate }: IQCFormApi) => {
+    if (!validate(status === 'Submitted')) return;
+    if (status === 'Submitted' && isRevision && !changeRemarks.trim()) {
+      toast.error('Change Remarks are required', `Describe what changed in ${revisionLabel}.`);
+      return;
+    }
+    const project = projects.find(p => p.name === form.productProject);
+    onSave(status, {
+      // One common template for every product/BOM/component — the name never varies by item.
+      name: 'IQC Inspection Template',
+      changeRemarks: isRevision ? changeRemarks.trim() : 'Initial release',
+      iqcCreationMode: path,
+      iqcTemplateValues: form,
+      iqcInspectionFields: fields,
+      iqcProjectId: project?.id,
+      iqcProjectName: form.productProject || undefined,
+      iqcItemCode: form.itemCode || undefined,
+      iqcComponentName: form.component || undefined,
+      iqcUom: form.uom || undefined,
+      iqcBomRevision: path === 'withBom' ? bomMeta.revision : undefined,
+    });
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-5 pb-20 animate-in fade-in slide-in-from-right-4 duration-200 ease-out">
+      <BackButton onClick={onBack} />
+      <div className="flex items-center gap-4">
+        <div>
+          <h2 className="text-2xl font-black text-on-surface flex items-center gap-3 flex-wrap">
+            {editingTemplate.id || isRevision ? 'IQC Inspection Template' : 'Create IQC Inspection Template'}
+            <span className="px-3 py-1 rounded-full text-xs font-black border bg-info-container text-info border-info/20">{revisionLabel}</span>
+            <span className={cn('px-3 py-1 rounded-full text-xs font-black border',
+              isActive ? 'bg-success/10 text-success border-success/20' : status === 'Obsolete' ? 'bg-outline/10 text-outline border-outline/20' : status === 'Draft' ? 'bg-info-container text-info border-info/20' : 'bg-warning-container text-amber-700 border-warning/30')}>
+              {isActive ? 'Current Active' : IQC_STATUS_LABEL[status] || status}
+            </span>
+          </h2>
+          <p className="text-sm text-on-surface-variant">
+            {status === 'Submitted' ? 'Submitted for review — the reviewer marks it Reviewed or sends it back.'
+              : status === 'Review' ? 'Reviewed — the approver approves it or sends it back.'
+              : status === 'Obsolete' ? 'Obsolete revision — superseded by a later approved revision. Read-only.'
+              : isActive ? 'Approved revision used by every new IQC inspection. Read-only — editing creates a new revision.'
+              : isReadOnly ? 'Read-only revision.'
+              : isRevision ? `Editing ${revisionLabel} — becomes active only after review and approval.`
+              : 'Select how you want to create the template.'}
+          </p>
+        </div>
+      </div>
+
+      <IQCApprovalWorkflow template={editingTemplate} />
+
+      <IQCTwoPathForm
+        fields={fields}
+        projects={projects}
+        subject="template"
+        initialPath={editingTemplate.iqcCreationMode || (isReadOnly ? 'withoutBom' : null)}
+        initialValues={editingTemplate.iqcTemplateValues}
+        initialBomRevision={editingTemplate.iqcBomRevision}
+        lockPath={!!editingTemplate.iqcCreationMode}
+        readOnly={isReadOnly}
+        footer={api => (
+          <>
+            {isRevision && (
+              <label className="block space-y-1">
+                <span className="text-xs font-bold text-on-surface">Change Remarks<span className="text-error"> *</span></span>
+                <textarea className={cn(IQC_INPUT_CLASS, 'min-h-16 resize-y', api.showErrors && !changeRemarks.trim() && 'border-error')} value={changeRemarks}
+                  disabled={isReadOnly} placeholder={`What changed in ${revisionLabel}?`} onChange={e => setChangeRemarks(e.target.value)} />
+              </label>
+            )}
+            <div className="flex justify-end gap-3 pt-2">
+              {status === 'Submitted' || status === 'Review' ? (
+                <>
+                  <button onClick={() => onSave('Rework')} disabled={isSaving}
+                    className="px-5 py-2.5 rounded-lg border border-error/30 text-error bg-error/5 font-bold text-sm disabled:opacity-50">Send Back</button>
+                  <button onClick={() => onSave(status === 'Submitted' ? 'Review' : 'Approved')} disabled={isSaving}
+                    className="px-5 py-2.5 rounded-lg bg-success text-white font-bold text-sm disabled:opacity-50">{status === 'Submitted' ? 'Mark as Reviewed' : 'Approve'}</button>
+                </>
+              ) : isReadOnly ? (
+                isActive && (
+                  <button onClick={() => onNewRevision(editingTemplate as Template)} disabled={isSaving}
+                    className="px-5 py-2.5 rounded-lg bg-primary text-white font-bold text-sm disabled:opacity-50">
+                    Edit — creates {formatRevision(Math.max(...iqcRevisions.map(t => t.revisionNumber ?? 0)) + 1)}
+                  </button>
+                )
+              ) : (
+                <>
+                  <button onClick={() => save('Draft', api)} disabled={isSaving || !!api.quantityError}
+                    className="px-5 py-2.5 rounded-lg border border-outline-variant font-bold text-sm disabled:opacity-50">Save as Draft</button>
+                  <button onClick={() => save('Submitted', api)} disabled={isSaving || !!api.quantityError}
+                    className={cn('px-5 py-2.5 rounded-lg text-white font-bold text-sm disabled:opacity-50', api.path === 'withBom' ? 'bg-primary' : 'bg-success')}>Submit for Review</button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      />
+
+      {iqcRevisions.length > 0 && <IQCRevisionHistory revisions={iqcRevisions} onOpen={onOpenRevision} highlightId={editingTemplate.id} />}
     </div>
   );
 }

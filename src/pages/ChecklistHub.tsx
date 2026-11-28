@@ -32,6 +32,7 @@ import { toast } from '@/src/lib/toast';
 import { useBreadcrumbExtra } from '@/src/lib/uiState';
 import { Skeleton } from '@/src/components/ui/Skeleton';
 import ChecklistExecutionHeader from '@/src/components/ui/ChecklistExecutionHeader';
+import BackButton from '@/src/components/ui/BackButton';
 import {
   groupChecklistItems, toLetter, countCheckpoints, isAnswered,
   isFailValue, evidenceRequired, remarksRequired, computeChecklistStats
@@ -59,10 +60,10 @@ const STATUS_STYLES: Record<string, string> = {
   Rework: 'bg-warning/10 text-warning border-warning/20',
   Submitted: 'bg-blue-50 text-blue-700 border-blue-100',
   Review: 'bg-blue-50 text-blue-700 border-blue-100',
-  Draft: 'bg-primary/5 text-primary border-primary/10',
+  Draft: 'bg-info-container text-info border-info/20',
 };
 
-export default function ChecklistHub() {
+export default function ChecklistHub({ onBack }: { onBack?: () => void }) {
   const [mode, setMode] = useState<HubMode>('list');
   const [checklists, setChecklists] = useState<Checklist[]>([]);
   const [selectedChecklist, setSelectedChecklist] = useState<Checklist | null>(null);
@@ -464,6 +465,7 @@ export default function ChecklistHub() {
             transition={{ duration: 0.2 }}
             className="space-y-8 pb-20"
           >
+            {onBack && <BackButton onClick={onBack} />}
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
                 <h1 className="text-3xl font-black text-on-surface tracking-tighter">Active Inspections</h1>
@@ -580,14 +582,9 @@ export default function ChecklistHub() {
             transition={{ duration: 0.25, ease: 'easeOut' }}
             className="max-w-4xl mx-auto space-y-6 pb-32"
           >
+            <BackButton onClick={handleBack} />
             <div className="flex justify-between items-center bg-surface-container shadow-sm p-6 rounded-3xl border border-outline-variant sticky top-4 z-30 backdrop-blur-md bg-opacity-80">
               <div className="flex items-center gap-4">
-                <button
-                  onClick={handleBack}
-                  className="icon-glow p-2.5 hover:bg-surface rounded-full transition-colors min-w-[44px] min-h-[44px] flex items-center justify-center"
-                >
-                  <ArrowLeft className="w-6 h-6" />
-                </button>
                 <div>
                   <h2 className="text-xl font-black text-on-surface tracking-tight">{selectedChecklist?.name}</h2>
                   <p className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5">
